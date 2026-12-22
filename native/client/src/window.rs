@@ -14,6 +14,61 @@ mod pdf_preview;
 type Service = Arc<Bridge>;
 type ExportFolder = Mutex<Option<PathBuf>>;
 
+// Explicit diagnostics for launch validation. No paths, secrets, or user data
+// are reported, and an ordinary desktop launch does not emit these messages.
+pub(crate) fn startup_trace_enabled() -> bool {
+    std::env::var_os("MATHBANK_STARTUP_TRACE").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
+pub(crate) fn startup_stage(stage: &str) {
+    if startup_trace_enabled() {
+        eprintln!("MathBank startup: {stage}");
+    }
+}
+
+#[cfg(windows)]
+fn trace_webview_owner(window: &WebviewWindow, expected: PathBuf) {
+    use webview2_com::{take_pwstr, Microsoft::Web::WebView2::Win32::ICoreWebView2Environment7};
+    use windows_core::{Interface, PWSTR};
+
+    if !startup_trace_enabled() {
+        return;
+    }
+    let result = window.with_webview(move |webview| {
+        let evidence = (|| -> windows_core::Result<(u32, bool)> {
+            let mut pid = 0;
+            let mut folder = PWSTR::null();
+            // These are read-only properties queried on the WebView's UI
+            // thread. WebView2 allocates the folder string; take_pwstr frees it.
+            unsafe {
+                webview
+                    .controller()
+                    .CoreWebView2()?
+                    .BrowserProcessId(&mut pid)?;
+                webview
+                    .environment()
+                    .cast::<ICoreWebView2Environment7>()?
+                    .UserDataFolder(&mut folder)?;
+            }
+            let actual = dunce::canonicalize(take_pwstr(folder));
+            let matches = dunce::canonicalize(&expected)
+                .ok()
+                .zip(actual.ok())
+                .is_some_and(|(expected, actual)| expected == actual);
+            Ok((pid, matches))
+        })();
+        match evidence {
+            Ok((pid, matches)) => {
+                eprintln!("MathBank startup: WebView2 owner {pid} profile-match {matches}")
+            }
+            Err(error) => eprintln!("MathBank startup: WebView2 owner unavailable: {error}"),
+        }
+    });
+    if let Err(error) = result {
+        eprintln!("MathBank startup: WebView2 owner dispatch failed: {error}");
+    }
+}
+
 fn local(url: &tauri::Url) -> bool {
     matches!(
         (url.scheme(), url.host_str()),
@@ -333,7 +388,9 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
             finish
         ])
         .setup(move |app| {
+            startup_stage("Tauri setup callback");
             let state = app_service.root().state();
+            let profile = state.join("webview");
             let (w, h, max) = fs::read(state.join("window.json"))
                 .ok()
                 .and_then(|v| serde_json::from_slice::<(u32, u32, bool)>(&v).ok())
@@ -350,7 +407,7 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
                     .inner_size(w.clamp(840, 3840) as f64, h.clamp(580, 2160) as f64)
                     .min_inner_size(840., 580.)
                     .maximized(max)
-                    .data_directory(state.join("webview"))
+                    .data_directory(profile.clone())
                     .disable_drag_drop_handler()
                     .on_navigation(local)
                     .on_new_window(|url, _| {
@@ -389,15 +446,28 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
                         }
                     })
             } else {
-                builder.on_page_load(|window, event| {
+                #[cfg(windows)]
+                let expected_profile = profile.clone();
+                builder.on_page_load(move |window, event| {
                     if matches!(event.event(), tauri::webview::PageLoadEvent::Finished)
                         && local(event.url())
                     {
+                        startup_stage("local page finished loading");
                         let _ = window.show();
+                        #[cfg(windows)]
+                        trace_webview_owner(&window, expected_profile.clone());
                     }
                 })
             };
+            if startup_trace_enabled() {
+                eprintln!(
+                    "MathBank startup: building WebView with profile within library: {}, path length: {}",
+                    profile.starts_with(app_service.root().root()),
+                    profile.as_os_str().len()
+                );
+            }
             let window = builder.build()?;
+            startup_stage("WebView window built");
             let handle = window.clone();
             window.on_window_event(move |event| {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {

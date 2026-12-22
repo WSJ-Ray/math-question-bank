@@ -19,9 +19,21 @@ fn main() {
 }
 
 fn launch() -> Result<(), Box<dyn std::error::Error>> {
+    window::startup_stage("entered Rust entry point");
     let (root, check) = window::arguments()?;
+    window::startup_stage("isolated library path resolved");
     let bridge = bridge::Bridge::start(root)?;
+    window::startup_stage("native library opened");
     if check {
+        #[cfg(windows)]
+        if window::startup_trace_enabled() {
+            // This is the same Tauri/Wry loader used by the application, not
+            // the Edge browser version or a registry-value inference.
+            eprintln!(
+                "MathBank startup: WebView2 loader: {:?}",
+                tauri::webview_version()
+            );
+        }
         let value = bridge.runtime.health();
         println!(
             "{}",
@@ -32,6 +44,7 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    window::startup_stage("starting desktop event loop");
     window::run(bridge, None)?;
     Ok(())
 }

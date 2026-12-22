@@ -56,7 +56,13 @@ For a local installer, use a clean checkout with the offline dependencies prepar
 
 ## Everyday work
 
+<<<<<<< HEAD
 Use **Settings → About → Check for updates** to check [WSJ-Ray’s GitHub Releases](https://github.com/WSJ-Ray/math-question-bank/releases) for a stable version. Open the release page to read the notes and choose the package for your platform. The check reads release metadata, and installation is manual.
+=======
+Fresh settings default to Ocean Blue; existing color and light/dark preferences stay in place. The home entry opens the question bank without clearing existing filters.
+Question-bank and exam selection searches match all words across fields. Use `#number` to look up the exact displayed question number.
+The [legacy upstream home](docs/images/screenshot1.png) and [question bank](docs/images/screenshot2.png) show sample questions. They illustrate the design, not a build or platform acceptance result for this branch.
+>>>>>>> ea4b5fc16bb2d078159ef194c37737b80b579802
 
 1. In **Question bank**, add a question and check its math, pictures, source and curriculum location. Display numbers follow the current order; relations, saved exams and Agent reads use stable IDs.
 2. In **Import**, prepare review materials from supported Markdown, TeX and Word files. Word review covers text, formulas and images where their source and association can be checked. When that evidence is insufficient, keep the source or preview for review. Processing a queue does not insert questions; only explicit import does. A missing response is checked by its existing request ID, not resent automatically.
@@ -94,4 +100,12 @@ git worktree add --detach ../mathbank-python-history 9ffe3ee54430db0b7055ddc6a61
 
 Read the historical README and run historical commands only in that directory. Do not copy the Python runtime, lockfiles, scripts or tests back into current `main`. Some reports separately pin the P0 comparison revision or other evidence commits; those references do not add a Python dependency to the current app. See [Current and historical validation entry points](native/validation/README.md).
 
+<<<<<<< HEAD
 [GNU AGPLv3 license](LICENSE).
+=======
+[GNU AGPLv3 license](LICENSE).
+
+## QQ user group
+
+Group ID: `1107557945`. See the [group QR code](docs/images/qq-user-group.jpg).
+>>>>>>> ea4b5fc16bb2d078159ef194c37737b80b579802
