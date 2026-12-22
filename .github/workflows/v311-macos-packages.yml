@@ -7,6 +7,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: mathbank-v311-macos-test-installers
+  cancel-in-progress: true
+
 env:
   SOURCE_COMMIT: 13ba10bc1b7072929c0121d61fd776df069130be
   RELEASE_TAG: v3.1.1
@@ -49,6 +53,8 @@ jobs:
           rustc -vV | /usr/bin/grep -Fx "host: $EXPECTED_TARGET"
           node -e 'if (+process.versions.node.split(".")[0] < 22) throw Error("Node 22 or newer is required")'
           node .github/workflows/source-guard.mjs
+          runner_temp="$(node -p 'require("node:fs").realpathSync.native(process.env.RUNNER_TEMP)')"
+          export TMPDIR="$(mktemp -d "$runner_temp/mathbank-package-tests-XXXXXX")"
           node --test native/packaging/candidate.test.mjs
           cargo fetch --locked --manifest-path native/Cargo.toml --target "$EXPECTED_TARGET"
       - name: Build and verify the native disk image
