@@ -38,18 +38,21 @@ fn cm(v: &Value, default: f64) -> Value {
         .unwrap_or(default);
     ((n.clamp(0., 30.) * 10.).round_ties_even() / 10.).into()
 }
-fn spacing(item: &Value) -> Result<Value> {
+fn overrides(item: &Value) -> Result<Value> {
+    let mut result = json!({});
+    if let Some(s) = mathbank_paper::content_override(item).map_err(bad)? {
+        result["content_override"] = s.into();
+    }
     if !item["solution_space_lines"].is_null() {
         let n = item["solution_space_lines"]
             .as_u64()
             .filter(|&n| n <= 51)
             .ok_or_else(|| bad("本题留白须为 0–51 的整数行数。"))?;
-        Ok(json!({"solution_space_lines":n}))
+        result["solution_space_lines"] = n.into();
     } else if !item["solution_space"].is_null() {
-        Ok(json!({"solution_space":cm(&item["solution_space"],0.)}))
-    } else {
-        Ok(json!({}))
+        result["solution_space"] = cm(&item["solution_space"], 0.);
     }
+    Ok(result)
 }
 pub(super) fn save(c: &Connection, v: &Value) -> Result<Value> {
     let title = v["title"].as_str().unwrap_or("未命名试卷").trim();
@@ -70,6 +73,8 @@ pub(super) fn save(c: &Connection, v: &Value) -> Result<Value> {
         .filter(|x| x.is_object())
         .cloned()
         .unwrap_or_else(|| json!({}));
+    let mode = v.get("answer_mode").unwrap_or(&meta["answer_mode"]);
+    meta["answer_mode"] = mathbank_paper::answer_mode(mode).map_err(bad)?.into();
     for key in ["show_secret", "show_notice"] {
         meta[key] = v.get(key).cloned().unwrap_or(true.into())
     }
@@ -92,7 +97,7 @@ pub(super) fn save(c: &Connection, v: &Value) -> Result<Value> {
         if !seen.insert(id) {
             return Err(bad("同一道题不能在一份试卷中重复出现。"));
         }
-        let overrides = spacing(item)?;
+        let overrides = overrides(item)?;
         if overrides != json!({}) {
             meta["question_overrides"][id.to_string()] = overrides
         }
@@ -153,6 +158,7 @@ fn paper(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     Ok(
         json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"subtitle":r.get::<_,Option<String>>(2)?,
         "paper_type":r.get::<_,Option<String>>(3)?,"total_score":r.get::<_,Option<i64>>(4)?,
+        "answer_mode":mathbank_paper::answer_mode(&meta["answer_mode"]).unwrap_or("with_questions"),
         "metadata_json":raw,"show_secret":meta.get("show_secret").cloned().unwrap_or(true.into()),
         "show_notice":meta.get("show_notice").cloned().unwrap_or(true.into()),"section_order":sections(&meta["section_order"]),
         "created_at":date.map(|s|s.replace(' ',"T")+"Z")}),
@@ -214,7 +220,7 @@ pub(super) fn detail(c: &Connection, id: i64, active: &str) -> Result<Value> {
             }
         }
         let mut entry =
-            spacing(&meta["question_overrides"][qid.to_string()]).unwrap_or_else(|_| json!({}));
+            overrides(&meta["question_overrides"][qid.to_string()]).unwrap_or_else(|_| json!({}));
         entry["id"] = qid.into();
         entry["score"] = score.into();
         entry["question"] = q;

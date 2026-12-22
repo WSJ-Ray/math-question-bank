@@ -60,6 +60,28 @@ impl Bridge {
             return Err("本地请求不受支持或文件过大");
         }
         let body = STANDARD.decode(&req.body).map_err(|_| "请求编码无效")?;
+        // Only reachable through the verified local main-window IPC. In
+        // particular the optional web and Agent APIs do not expose device drafts.
+        if req.path == mathbank_api::mobile_drafts::PATH {
+            if req.method != "POST" || !body.is_empty() {
+                return Err("手机选题请求无效");
+            }
+            let (status, payload) = match mathbank_api::mobile_drafts::list(self.root()) {
+                Ok(items) => (200, serde_json::json!({ "items": items })),
+                Err(_) => (
+                    503,
+                    serde_json::json!({ "detail": "暂时无法读取本库手机选题" }),
+                ),
+            };
+            return Ok(Response {
+                status,
+                headers: BTreeMap::from([
+                    ("content-type".into(), "application/json".into()),
+                    ("cache-control".into(), "no-store".into()),
+                ]),
+                body: STANDARD.encode(payload.to_string()),
+            });
+        }
         let result = self.runtime.request(
             &req.method,
             &req.path,

@@ -3,6 +3,7 @@ use serde::Serialize;
 use std::net::IpAddr;
 mod agent_http;
 pub mod library;
+pub mod mobile_drafts;
 pub mod native_runtime;
 mod p9;
 pub mod web_server;

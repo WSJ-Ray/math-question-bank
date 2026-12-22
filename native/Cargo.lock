@@ -2410,6 +2410,7 @@ dependencies = [
 name = "mathbank-cli"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "mathbank-ai",
  "mathbank-api",
  "mathbank-assets",
@@ -2420,8 +2421,10 @@ dependencies = [
  "mathbank-search",
  "mathbank-storage",
  "mathbank-tasks",
+ "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

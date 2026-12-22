@@ -435,9 +435,10 @@
         };
 
         function currentEditorFigureLayout() {
-            const snapshot = window.FigureLayoutState && typeof window.FigureLayoutState.snapshot === 'function'
-                ? window.FigureLayoutState.snapshot()
-                : {};
+            return editorFigureLayout(window.FigureLayoutState?.snapshot?.() || {});
+        }
+
+        function editorFigureLayout(snapshot) {
             const align = ['right', 'bottom_left', 'center', 'bottom_right'].includes(snapshot.figure_align)
                 ? snapshot.figure_align
                 : 'right';
@@ -472,7 +473,7 @@
             return source.slice(firstImageIndex).replace(imagePattern, '').trim().length === 0;
         }
 
-        function applyEditorFigureLayoutPreview(targetContainer = null, sourceText = null) {
+        function applyEditorFigureLayoutPreview(targetContainer = null, sourceText = null, options = {}) {
             const textarea = document.getElementById('editContent');
             if (!textarea && sourceText === null) return;
             const source = String(sourceText === null ? (textarea && textarea.value || '') : sourceText);
@@ -482,7 +483,7 @@
             const detachedMatches = parts ? matches.filter(match => match.index >= parts.tailStart) : matches;
             const containersForAnchors = targetContainer ? [targetContainer]
                 : ['contentPreview', 'paperContent'].map(id => document.getElementById(id));
-            if (parts) containersForAnchors.forEach(container => {
+            if (parts && !options.readOnly) containersForAnchors.forEach(container => {
                 if (!container) return;
                 const images = Array.from(container.querySelectorAll('img'));
                 images.forEach((image, index) => {
@@ -502,7 +503,7 @@
 
             // Keep table/interleaved images at their authored anchors, matching
             // the paper preview's existing semantic-position safeguard.
-            const layout = currentEditorFigureLayout();
+            const layout = options.figureLayout ? editorFigureLayout(options.figureLayout) : currentEditorFigureLayout();
             const count = detachedMatches.length;
             const effectiveAlign = count > 1 && layout.align === 'right' ? 'center' : layout.align;
             const baseDimensions = editorFigureDimensions(layout.size, effectiveAlign, count);
@@ -528,17 +529,19 @@
                     container.style.display = '';
                 }
                 images.forEach(image => {
-                    image.dataset.editorFigureLayout = 'true';
-                    image.dataset.editorImageKey = '';
-                    image.setAttribute('role', 'button');
-                    image.setAttribute('tabindex', '0');
-                    image.setAttribute(
-                        'aria-label',
-                        `调整插图排版：${EDITOR_FIGURE_ALIGN_LABELS[layout.align]}，${EDITOR_FIGURE_SIZE_LABELS[layout.size]}`
-                    );
-                    image.setAttribute('title', '点击调整插图排版；按住 Cmd/Ctrl 点击查看原图');
-                    image.classList.remove('cursor-zoom-in');
-                    image.classList.add('cursor-pointer');
+                    if (!options.readOnly) {
+                        image.dataset.editorFigureLayout = 'true';
+                        image.dataset.editorImageKey = '';
+                        image.setAttribute('role', 'button');
+                        image.setAttribute('tabindex', '0');
+                        image.setAttribute(
+                            'aria-label',
+                            `调整插图排版：${EDITOR_FIGURE_ALIGN_LABELS[layout.align]}，${EDITOR_FIGURE_SIZE_LABELS[layout.size]}`
+                        );
+                        image.setAttribute('title', '点击调整插图排版；按住 Cmd/Ctrl 点击查看原图');
+                        image.classList.remove('cursor-zoom-in');
+                        image.classList.add('cursor-pointer');
+                    }
                     const wrapper = image.parentElement;
                     if (wrapper) {
                         wrapper.style.textAlign = effectiveAlign === 'center'

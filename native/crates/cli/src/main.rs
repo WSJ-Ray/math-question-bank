@@ -10,6 +10,7 @@ use mathbank_core::{
 use mathbank_document::DocumentPaths;
 use mathbank_paper as paper;
 use mathbank_storage::RuntimeLock;
+mod mcp;
 mod reader;
 use mathbank_tasks::TaskLimits;
 use serde_json::json;
@@ -100,7 +101,39 @@ fn run() -> Result<(), Error> {
         writeln!(io::stdout(), "{report}")?;
         return Ok(());
     }
+    if matches!(command, "backup-checkpoint" | "backup-materialize") {
+        use mathbank_backup::incremental;
+        let store = PathBuf::from(args.next().ok_or(Error::Config)?);
+        let report = if command == "backup-checkpoint" {
+            let archive = PathBuf::from(args.next().ok_or(Error::Config)?);
+            if !archive.is_absolute() || args.next().is_some() {
+                return Err(Error::Config);
+            }
+            let id = incremental::publish(&store, &archive).map_err(archive_error)?;
+            json!({"checkpoint_id": id.to_string(), "verified": true})
+        } else {
+            let id = args
+                .next()
+                .and_then(|s| s.into_string().ok())
+                .ok_or(Error::Config)?;
+            let output = PathBuf::from(args.next().ok_or(Error::Config)?);
+            if args.next().is_some() {
+                return Err(Error::Config);
+            }
+            incremental::materialize(&store, &id, &output).map_err(archive_error)?;
+            json!({"checkpoint_id": id, "verified": true})
+        };
+        writeln!(io::stdout(), "{report}")?;
+        return Ok(());
+    }
     let root = Project::open(&PathBuf::from(args.next().ok_or(Error::InvalidRoot)?))?;
+    if command == "mcp" {
+        if args.next().is_some() {
+            return Err(Error::Config);
+        }
+        mathbank_storage::native_library::verify(&root).map_err(|_| Error::InvalidRoot)?;
+        return mcp::run(&root, io::stdin().lock(), io::stdout().lock()).map_err(Error::from);
+    }
     if command == "serve" {
         let port = match args.next() {
             None => None,
@@ -258,7 +291,7 @@ fn archive_error(error: mathbank_backup::Failure) -> Error {
     eprintln!("{error}");
     Error::Database
 }
-const TOP_HELP:&str="MathBank 原生工具（隔离试用）\n\n用法：mathbank <命令> [参数]\n  search <绝对题库目录>      兼容旧 Python CLI 的只读检索；用 search --help 查看检索参数\n  serve <绝对隔离库目录>     可选的本机网页服务；用 serve --help 查看参数\n  agent-search / get / assets / knowledge-points / capabilities   Agent 只读 JSON\n  inspect / verify-db / migrate-copy    检查或迁移为独立副本\n  backup / verify-backup / restore-copy   备份与独立副本恢复\n  share-export / share-import / share-inspect / derive / external   隔离维护\n";
+const TOP_HELP:&str="MathBank 原生工具（隔离试用）\n\n用法：mathbank <命令> [参数]\n  search <绝对题库目录>      兼容旧 Python CLI 的只读检索；用 search --help 查看检索参数\n  serve <绝对隔离库目录>     可选的本机网页服务；用 serve --help 查看参数\n  mcp <绝对隔离库目录>        显式启用只读 MCP 标准输入输出；不监听网络\n  agent-search / get / assets / knowledge-points / capabilities   Agent 只读 JSON\n  inspect / verify-db / migrate-copy    检查或迁移为独立副本\n  backup / verify-backup / restore-copy   备份与独立副本恢复\n  share-export / share-import / share-inspect / derive / external   隔离维护\n";
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {

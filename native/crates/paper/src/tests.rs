@@ -132,3 +132,30 @@ fn historical_preflight_read_is_bounded_and_id_checked() {
     .unwrap();
     assert_eq!(report(&p, good).unwrap_err().status, 404);
 }
+
+#[test]
+fn v4_paper_stem_and_teacher_mode_stay_local_to_the_paper() {
+    let qs = [json!({
+        "id":1,"content":"BANK ORIGINAL","question_type":"detailed_answer",
+        "answer_markdown":"TEACHER ANSWER","image_paths":["/static/uploads/original.png"]
+    })];
+    let mut p = json!({"questions":[{"id":1,"content_override":"LOCAL EDIT"}]});
+    let tex = |p: &Value, teacher| render::latex(&build(p, &qs, teacher, false).unwrap(), "");
+    let student = tex(&p, false);
+    assert!(student.contains("LOCAL EDIT"));
+    assert!(!student.contains("BANK ORIGINAL") && !student.contains("TEACHER ANSWER"));
+    assert!(!student.contains("original.png"));
+    let teacher = tex(&p, true);
+    assert!(teacher.contains("LOCAL EDIT") && teacher.contains("TEACHER ANSWER"));
+    p["answer_mode"] = "answers_only".into();
+    let answers = tex(&p, true);
+    assert!(!answers.contains("LOCAL EDIT") && answers.contains("TEACHER ANSWER"));
+    assert_eq!(student, tex(&p, false));
+    p["questions"][0]["content_override"] = Value::Null;
+    assert!(tex(&p, false).contains("BANK ORIGINAL"));
+    for value in [json!(" "), json!(12), json!("x".repeat(500_001))] {
+        p["questions"][0]["content_override"] = value;
+        assert!(build(&p, &qs, false, false).is_err());
+    }
+    assert_eq!(qs[0]["content"], "BANK ORIGINAL");
+}

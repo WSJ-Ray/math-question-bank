@@ -15,7 +15,7 @@ fn write_json(value: &impl serde::Serialize) -> Result<(), Error> {
     io::stdout().lock().write_all(b"\n").map_err(Error::from)
 }
 
-fn read_database(root: &Project) -> Result<ReadOnlyDatabase, Error> {
+pub(super) fn read_database(root: &Project) -> Result<ReadOnlyDatabase, Error> {
     ReadOnlyDatabase::open(root.database()).map_err(|_| Error::InvalidPath)
 }
 
@@ -361,7 +361,7 @@ fn knowledge_points(root: &Project, args: impl IntoIterator<Item = String>) -> R
     Ok(result)
 }
 
-fn capabilities(root: &Project) -> Result<Json, Error> {
+pub(super) fn capabilities(root: &Project) -> Result<Json, Error> {
     capabilities_in(root, &read_database(root)?)
 }
 

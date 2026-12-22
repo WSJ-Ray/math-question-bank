@@ -11,6 +11,7 @@ mod recovery;
 
 const PREFIX: &str = "/api/native-document-queue/";
 const STORAGE: &str = "native-document-queue";
+const MAX_ACTIVE: usize = 4;
 const MAX_TRIALS: usize = 100;
 const SOURCE_LIMIT: u64 = 16 << 20;
 const SOURCE_BUDGET: u64 = 512 << 20;
@@ -59,12 +60,16 @@ fn identifier(id: &str) -> Option<Uuid> {
 enum Kind {
     Docx,
     Pdf,
+    Tex,
+    Markdown,
 }
 impl Kind {
     fn extension(self) -> &'static str {
         match self {
             Self::Docx => "docx",
             Self::Pdf => "pdf",
+            Self::Tex => "tex",
+            Self::Markdown => "md",
         }
     }
 }
@@ -145,7 +150,7 @@ fn load_receipt(dir: &Path, id: Uuid) -> Result<Option<Receipt>> {
             || !bounded_text(&r.title, 512)
             || !bounded_text(&r.page_range, 150)
             || !bounded_text(&r.pdf_strategy, 32)
-            || (r.kind == Kind::Docx && (!r.page_range.is_empty() || !r.pdf_strategy.is_empty()))
+            || (r.kind != Kind::Pdf && (!r.page_range.is_empty() || !r.pdf_strategy.is_empty()))
     }) {
         return Err(failed());
     }
@@ -250,7 +255,7 @@ fn receive(library: &Library, id: Uuid, form: Form) -> Result<Value> {
     {
         return Err(error(
             422,
-            "须上传一份 Word 或 PDF；本地队列不接受模型选项。",
+            "须上传一份 Word、PDF、LaTeX 或 Markdown；本地队列不接受模型选项。",
         ));
     }
     let (key, filename, bytes) = form.files.into_iter().next().ok_or_else(invalid)?;
@@ -264,7 +269,9 @@ fn receive(library: &Library, id: Uuid, form: Form) -> Result<Value> {
     {
         Some("docx") => Kind::Docx,
         Some("pdf") => Kind::Pdf,
-        _ => return Err(error(422, "本地队列仅支持 Word（.docx）与 PDF。")),
+        Some("tex") => Kind::Tex,
+        Some("md") => Kind::Markdown,
+        _ => return Err(error(422, "本地队列支持 .docx、.pdf、.tex 和 .md。")),
     };
     if !name_matches(&filename, kind) {
         return Err(invalid());
@@ -272,8 +279,8 @@ fn receive(library: &Library, id: Uuid, form: Form) -> Result<Value> {
     let title = read_field(&form.data, "paper_title", 512)?;
     let page_range = read_field(&form.data, "page_range", 150)?;
     let pdf_strategy = read_field(&form.data, "pdf_strategy", 32)?;
-    if kind == Kind::Docx && (!page_range.is_empty() || !pdf_strategy.is_empty()) {
-        return Err(error(422, "Word 不接受 PDF 页码或识别选项。"));
+    if kind != Kind::Pdf && (!page_range.is_empty() || !pdf_strategy.is_empty()) {
+        return Err(error(422, "只有 PDF 可以指定页码或识别选项。"));
     }
     if bytes.is_empty() {
         return Err(error(422, "原件为空，未登记任务。"));
@@ -281,6 +288,11 @@ fn receive(library: &Library, id: Uuid, form: Form) -> Result<Value> {
     let size = bytes.len() as u64;
     if size > SOURCE_LIMIT || size > u64::from(library.policy.document_upload_bytes) {
         return Err(error(413, "文件超过本地队列的单份大小上限。"));
+    }
+    if matches!(kind, Kind::Tex | Kind::Markdown)
+        && size > u64::from(library.policy.text_source_bytes)
+    {
+        return Err(error(413, "文本原件超过本地源码大小上限。"));
     }
     let pdf_strategy = if kind == Kind::Pdf && pdf_strategy.is_empty() {
         "native_preferred".into()
@@ -375,9 +387,7 @@ struct Active<'a>(&'a Library, Uuid);
 impl Drop for Active<'_> {
     fn drop(&mut self) {
         if let Ok(mut active) = self.0.document_queue.lock() {
-            if *active == Some(self.1) {
-                *active = None;
-            }
+            active.remove(&self.1);
         }
     }
 }
@@ -389,21 +399,21 @@ fn run(library: &Library, dir: &Path, receipt: &Receipt) -> Result<Value> {
         drop(guard);
         return status(library, receipt, Some(value), "");
     }
-    if let Some(active) = *guard {
-        return if active == id {
-            status(library, receipt, None, "processing")
-        } else {
-            Err(error(409, "另一份本地原件正在处理，请待本次完成。"))
-        };
+    if guard.contains(&id) {
+        return status(library, receipt, None, "processing");
+    }
+    if guard.len() >= MAX_ACTIVE {
+        return Err(error(429, "本地队列已有四份原件正在处理。"));
     }
     let bytes = read_source(dir, receipt)?;
     if !started(dir)? {
         files::atomic(&dir.join("started"), b"1", false).map_err(|_| failed())?;
     }
-    *guard = Some(id);
+    guard.insert(id);
     drop(guard);
     let _active = Active(library, id);
     let processor = match receipt.kind {
+        Kind::Tex | Kind::Markdown => queue_text(library, receipt, &bytes),
         Kind::Docx => p8::queue_word(library, &bytes, &receipt.title, &receipt.id),
         Kind::Pdf => super::super::native_queue_pdf::process(
             library,
@@ -444,6 +454,34 @@ fn run(library: &Library, dir: &Path, receipt: &Receipt) -> Result<Value> {
     status(library, receipt, Some(completion.result), "")
 }
 
+/// Use the existing offline parser. This never executes TeX, resolves image
+/// paths, sends documents to a provider, or writes question records.
+fn queue_text(library: &Library, receipt: &Receipt, bytes: &[u8]) -> Result<Value> {
+    use mathbank_document::imports::{self, Format};
+    let format = match receipt.kind {
+        Kind::Tex => Format::Tex,
+        Kind::Markdown => Format::Markdown,
+        _ => return Err(invalid()),
+    };
+    let limit = library.policy.text_source_bytes as usize;
+    let preflight = imports::preflight(format, bytes, limit).map_err(|m| error(422, &m))?;
+    let source = preflight["source"].as_str().ok_or_else(failed)?;
+    let mut draft = imports::draft(format, source, &receipt.title, &Default::default(), limit)
+        .map_err(|m| error(422, &m))?;
+    let questions = draft["questions"].take();
+    if questions.as_array().is_none_or(Vec::is_empty) {
+        return Err(error(422, "未能从原件中分出可可靠核对的题目。"));
+    }
+    let mut diagnostics = draft["tex_diagnostics"].take();
+    diagnostics["source_sha256"] = json!(receipt.sha256);
+    diagnostics["encoding"] = preflight["diagnostics"]["encoding"].clone();
+    diagnostics["model_requests"] = json!(0);
+    Ok(
+        json!({"status":"completed","data":questions,"diagnostics":diagnostics,
+        "page_numbers":[],"model_requests":0,"saved":false}),
+    )
+}
+
 fn private_reply(status: u16, value: Value) -> Response {
     let mut reply = Response::json(status, value);
     reply
@@ -475,7 +513,7 @@ pub(super) fn respond(library: &Library, method: &str, path: &str, form: Form) -
         Action::Status => {
             let active = library.document_queue.lock().map_err(|_| failed())?;
             let result = load_result(&dir, &receipt)?;
-            let state = if *active == Some(id) {
+            let state = if active.contains(&id) {
                 "processing"
             } else if started(&dir)? {
                 "interrupted"
@@ -497,6 +535,7 @@ pub(super) fn respond(library: &Library, method: &str, path: &str, form: Form) -
                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                     }
                     Kind::Pdf => "application/pdf",
+                    Kind::Tex | Kind::Markdown => "text/plain",
                 },
                 headers: vec![
                     ("cache-control".into(), "private, no-store".into()),
@@ -627,7 +666,7 @@ mod tests {
         );
         let store = directory(&project, id);
         files::atomic(&store.join("started"), b"1", false).unwrap();
-        *library.document_queue.lock().unwrap() = Some(id);
+        library.document_queue.lock().unwrap().insert(id);
         assert_eq!(get(&library, id)["status"], "processing");
         drop(library);
 
@@ -682,12 +721,18 @@ mod tests {
         let second = Uuid::new_v4();
         receive(&library, first, form(b"first", "第一份")).unwrap();
         receive(&library, second, form(b"second", "第二份")).unwrap();
-        *library.document_queue.lock().unwrap() = Some(first);
+        {
+            let mut active = library.document_queue.lock().unwrap();
+            active.insert(first);
+            for _ in 1..MAX_ACTIVE {
+                active.insert(Uuid::new_v4());
+            }
+        }
         let response = library.dispatch("POST", &format!("{PREFIX}{second}/run"), "", vec![], None);
-        assert_eq!(response.status, 409);
+        assert_eq!(response.status, 429);
         assert_eq!(get(&library, second)["status"], "queued");
         assert_eq!(get(&library, first)["status"], "processing");
-        *library.document_queue.lock().unwrap() = None;
+        library.document_queue.lock().unwrap().clear();
         for _ in 2..MAX_TRIALS {
             fs::create_dir(directory(&project, Uuid::new_v4())).unwrap();
         }
@@ -702,6 +747,45 @@ mod tests {
         assert_eq!(
             fs::read(directory(&project, first).join("source.bin")).unwrap(),
             b"first"
+        );
+    }
+
+    #[test]
+    fn queued_text_uses_offline_parser_and_retains_exact_original_without_inserting() {
+        let (_temp, _, library) = trial();
+        let md = "# 试卷\n\n1. 计算 $1+1$。\n2. 计算 $2+2$。";
+        let tex = r"\begin{document}
+\begin{questions}
+\question 计算 $1+1$。
+\question 计算 $2+2$。
+\end{questions}
+\end{document}";
+        for (filename, source, kind) in [("卷.MD", md, "markdown"), ("卷.tex", tex, "tex")] {
+            let id = Uuid::new_v4();
+            let mut upload = form(source.as_bytes(), "本地题卡");
+            upload.files[0].1 = filename.into();
+            receive(&library, id, upload).unwrap();
+            let route = format!("{PREFIX}{id}");
+            let run = library.dispatch("POST", &format!("{route}/run"), "", vec![], None);
+            assert_eq!(run.status, 200);
+            let result = get(&library, id);
+            assert_eq!(result["status"], "completed", "{result}");
+            assert_eq!(result["document_type"], kind);
+            assert_eq!(result["data"].as_array().unwrap().len(), 2);
+            assert_eq!(result["diagnostics"]["model_requests"], 0);
+            assert_eq!(result["saved_cards"], json!({}));
+            assert_eq!(
+                library
+                    .dispatch("GET", &format!("{route}/source"), "", vec![], None)
+                    .body,
+                source.as_bytes()
+            );
+        }
+        assert_eq!(
+            library
+                .request("GET", "/api/stats", &Value::Null, None)
+                .unwrap()["total_count"],
+            0
         );
     }
 

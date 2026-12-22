@@ -556,6 +556,8 @@ pub const TYPES: [&str; 4] = [
     "detailed_answer",
 ];
 pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Document> {
+    let include_stems =
+        !teacher || answer_mode(&p["answer_mode"]).map_err(fail)? == "with_questions";
     let kind = p["paper_type"].as_str().unwrap_or("exam");
     if !matches!(kind, "exam" | "exam_19" | "quiz") {
         return Err(fail("不支持的试卷模板"));
@@ -671,7 +673,12 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
             group.iter().map(|x| x.2).sum::<i64>()
         )));
         for (q, it, score) in group {
-            let (stem, fill_keys) = blanks(&source_text(q, "content"))?;
+            let edited = content_override(it).map_err(fail)?;
+            let source = match edited {
+                Some(s) => s.to_owned(),
+                None => source_text(q, "content"),
+            };
+            let (stem, fill_keys) = blanks(&source)?;
             let mut ans = if teacher {
                 source_text(q, "answer_markdown")
             } else {
@@ -693,7 +700,7 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
                 "{num}. （{score}分）"
             ))]));
             num += 1;
-            if !sheet {
+            if !sheet && include_stems {
                 let mut content = blocks(&stem).map_err(local)?;
                 let mut anchored: BTreeSet<_> =
                     ASSET.captures_iter(&stem).map(|c| picture(&c)).collect();
@@ -704,6 +711,9 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
                 }
                 let mut has_diagram = stem.contains(r"\begin{tikzpicture}");
                 for a in q["content_tikz_assets"].as_array().into_iter().flatten() {
+                    if edited.is_some() && !anchored.contains(&text(a, "image_path")) {
+                        continue;
+                    }
                     let path = text(a, "image_path");
                     let code = text(a, "tikz_code");
                     if !code.trim().is_empty() {
@@ -722,7 +732,11 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
                         }
                     }
                 }
-                if !has_diagram && !text(q, "tikz_code").trim().is_empty() && anchored.is_empty() {
+                if edited.is_none()
+                    && !has_diagram
+                    && !text(q, "tikz_code").trim().is_empty()
+                    && anchored.is_empty()
+                {
                     content.push(Block::Para(vec![Inline::Tikz(
                         diagram(&text(q, "tikz_code")).map_err(local)?,
                     )]));
@@ -733,9 +747,10 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
                     .flatten()
                     .filter_map(Value::as_str)
                 {
-                    if !private
-                        .iter()
-                        .any(|a| a.rsplit('/').next() == path.rsplit('/').next())
+                    if edited.is_none()
+                        && !private
+                            .iter()
+                            .any(|a| a.rsplit('/').next() == path.rsplit('/').next())
                         && anchored.insert(path.to_owned())
                     {
                         content.push(Block::Para(vec![Inline::Image(path.to_owned())]));
@@ -802,27 +817,27 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
                     }
                 });
                 b.extend(arranged);
-                if teacher {
-                    b.push(Block::Heading("参考答案与解析".into()));
-                    let mut answer = blocks(&ans).map_err(local)?;
-                    for a in q["answer_tikz_assets"].as_array().into_iter().flatten() {
-                        let path = text(a, "image_path");
-                        let code = text(a, "tikz_code");
-                        let anchored = ASSET.captures_iter(&ans).any(|c| picture(&c) == path);
-                        if let Ok(pic) = diagram(&code) {
-                            if anchored {
-                                replace_image(&mut answer, &path, &pic);
-                            } else {
-                                answer.push(Block::Para(vec![Inline::Tikz(pic)]));
-                            }
-                        } else if !anchored && !path.is_empty() {
-                            answer.push(Block::Para(vec![Inline::Image(path)]));
-                        } else if !code.is_empty() && path.is_empty() {
-                            return Err(local(fail("答案图没有可用预览")));
+            }
+            if !sheet && teacher {
+                b.push(Block::Heading("参考答案与解析".into()));
+                let mut answer = blocks(&ans).map_err(local)?;
+                for a in q["answer_tikz_assets"].as_array().into_iter().flatten() {
+                    let path = text(a, "image_path");
+                    let code = text(a, "tikz_code");
+                    let anchored = ASSET.captures_iter(&ans).any(|c| picture(&c) == path);
+                    if let Ok(pic) = diagram(&code) {
+                        if anchored {
+                            replace_image(&mut answer, &path, &pic);
+                        } else {
+                            answer.push(Block::Para(vec![Inline::Tikz(pic)]));
                         }
+                    } else if !anchored && !path.is_empty() {
+                        answer.push(Block::Para(vec![Inline::Image(path)]));
+                    } else if !code.is_empty() && path.is_empty() {
+                        return Err(local(fail("答案图没有可用预览")));
                     }
-                    b.extend(answer);
                 }
+                b.extend(answer);
             }
             if !teacher && (sheet || !matches!(pos, Some(0..=2))) {
                 let cm = if let Some(n) = it.get("solution_space_lines").filter(|v| !v.is_null()) {

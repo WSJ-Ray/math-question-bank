@@ -2,6 +2,38 @@
 (() => {
     'use strict';
 
+    // A slow selection cannot hold up a completed paper. The PDF engine
+    // admits two active jobs; remaining slots may process other formats.
+    async function dispatchQueue(rows, {run, stopped, limit, onError}) {
+        const pending = [...rows], active = new Set();
+        let pdf = 0, failed = false;
+        try {
+            while ((!failed && !stopped() && pending.length) || active.size) {
+                while (!failed && !stopped() && active.size < limit()) {
+                    const index = pending.findIndex(row => row.kind !== 'pdf' || pdf < 2);
+                    if (index < 0) break;
+                    const [row] = pending.splice(index, 1);
+                    if (row.kind === 'pdf') ++pdf;
+                    const slot = Promise.resolve().then(() => run(row)).catch(error => {
+                        failed = true;
+                        onError(error);
+                    }).finally(() => {
+                        active.delete(slot);
+                        if (row.kind === 'pdf') --pdf;
+                    });
+                    active.add(slot);
+                }
+                if (!active.size) break;
+                await Promise.race(active);
+            }
+        } finally {
+            await Promise.allSettled(active);
+        }
+    }
+    if (typeof window === 'undefined' && typeof module !== 'undefined') {
+        module.exports = {dispatchQueue};
+        return;
+    }
     const labels = {
         pending: '等待处理', uploading: '正在上传', running: '正在拆题',
         review: '待核对', partial: '缺页待补做', failed: '处理失败',
@@ -21,7 +53,7 @@
     // Keep the existing Word store. PDF jobs and files live in this page.
     const pdfJobs = new Map();
     let database, jobs = [], running = false, editing = false, stopRequested = false;
-    let leaseTimer = null, retaining = false;
+    let leaseTimer = null, retaining = false, openReview = null;
 
     async function db() {
         if (database) return database;
@@ -68,16 +100,18 @@
         await action();
     });
 
-    async function edit(action) {
-        if (running || editing) return;
+    async function edit(action, review = false) {
+        if ((running && !review) || editing) return;
         editing = true;
         render();
         try {
-            if (navigator.locks) await lockQueue(action);
+            if (running && review) { openReview = Promise.resolve().then(action); await openReview; }
+            else if (navigator.locks) await lockQueue(action);
             else await action();
         } catch (error) {
             notify(error);
         } finally {
+            openReview = null;
             editing = false;
             render();
         }
@@ -87,16 +121,18 @@
         const selected = Array.from(files);
         if (!selected.length) return;
         return edit(async () => {
-            if (selected.some(file => !/\.(docx|pdf)$/i.test(file.name))) {
-                throw new Error('批量队列支持 Word（.docx）和 PDF。');
+            const types = native ? /\.(docx|pdf|tex|md)$/i : /\.(docx|pdf)$/i;
+            if (selected.some(file => !types.test(file.name))) {
+                throw new Error(native ? '请选择 Word、PDF、LaTeX 或 Markdown 单文件。' : '批量队列支持 Word（.docx）和 PDF。');
             }
             await reload();
             if (jobs.length + selected.length > 100) throw new Error('队列最多保留 100 份试卷，请移除已处理的记录。');
             let created = Math.max(Date.now(), (jobs[jobs.length - 1]?.created || 0) + 1);
             const additions = selected.map(file => {
-                const kind = /\.pdf$/i.test(file.name) ? 'pdf' : 'docx';
+                const ext = types.exec(file.name)[1].toLowerCase();
+                const kind = ext === 'md' ? 'markdown' : ext;
                 return {id: crypto.randomUUID(), name: file.name, kind, file,
-                    title: file.name.replace(/\.(docx|pdf)$/i, ''), created: created++,
+                    title: file.name.replace(types, ''), created: created++,
                     options: bridge().options(kind), status: 'pending'};
             });
             const persisted = additions.filter(job => native || job.kind === 'docx');
@@ -107,13 +143,13 @@
         });
     }
 
-    function queueButton(row, text, action) {
+    function queueButton(row, text, action, review = false) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'glass-btn min-h-[44px] px-3 py-1.5';
         button.textContent = text;
-        button.disabled = running || editing;
-        button.onclick = () => edit(action);
+        button.disabled = (running && !review) || editing;
+        button.onclick = () => edit(action, review);
         row.append(button);
     }
 
@@ -292,12 +328,12 @@
         else if (hasRunnableJobs) step = 'configure';
         else if (awaitingReview) step = 'review';
         if (panel.dataset.importStep !== step) panel.dataset.importStep = step;
-        element('parsedCardsContainer').inert = running || editing;
+        element('parsedCardsContainer').inert = (running && !(native && currentJob()?.questions?.length)) || editing;
         element('documentQueueStart').disabled = running || editing || !hasRunnableJobs;
         element('documentQueuePause').disabled = !running || stopRequested;
         element('documentQueueFiles').disabled = running || editing;
         element('documentQueueSummary').textContent = `${jobs.length} 份试卷`
-            + (running ? (stopRequested ? ' · 当前卷完成后暂停' : ' · 正在处理') : '');
+            + (running ? (stopRequested ? ' · 已开始的试卷完成后暂停' : ' · 正在处理') : '');
         const scroll = list.scrollTop;
         list.replaceChildren();
         jobs.forEach(job => {
@@ -325,7 +361,7 @@
                     if (native) await refreshNativeReceipts(job);
                     else await retain(job);
                     bridge().show(job);
-                });
+                }, native && ['review', 'partial', 'done'].includes(job.status));
             }
             if (job.status === 'unknown' && !job.uncertainSave) queueButton(actions, '重连原任务', async () => {
                 job.status = job.taskId ? 'running' : 'uploading';
@@ -589,7 +625,7 @@
         try {
             if (!navigator.locks) throw new Error('批量导入需要支持队列锁的浏览器。可继续单份导入。');
             await lockQueue(async () => {
-                if (native && !window.confirm('按顺序在本机处理试卷，不调用 AI。可核对的配图会暂存；只生成待审题卡，不自动入库。继续吗？')) return;
+                if (native && !window.confirm('在本机并行处理试卷，不调用 AI。可核对的配图会暂存；只生成待审题卡，不自动入库。继续吗？')) return;
                 running = true;
                 stopRequested = false;
                 render();
@@ -603,10 +639,14 @@
                         job.uncertainSave = true;
                         await save(job);
                     }
-                    for (const job of jobs) {
-                        if (stopRequested) break;
-                        if (runnable.has(job.status)) await runJob(job);
-                    }
+                    const pending = jobs.filter(item => runnable.has(item.status));
+                    pending.sort((a, b) => Number(a.status === 'pending') - Number(b.status === 'pending'));
+                    await dispatchQueue(pending, {
+                        run: runJob, stopped: () => stopRequested,
+                        limit: () => native ? Math.min(4, Math.max(1, Number(element('documentQueueConcurrency')?.value) || 4)) : 1,
+                        onError: error => { stopRequested = true; notify(error); },
+                    });
+                    if (openReview) await openReview.catch(() => {});
                 } finally {
                     running = false;
                     render();
@@ -619,6 +659,7 @@
 
     window.MathBankDocumentQueue = {
         add, start, active: () => running || editing,
+        reviewBusy: () => editing || (running && !(native && currentJob()?.questions?.length)),
         remember: () => rememberCurrent().catch(notify),
     };
 
@@ -627,15 +668,30 @@
         if (!files) return;
         files.onchange = event => { add(event.target.files); event.target.value = ''; };
         if (native) {
-            const note = element('documentQueuePanel').querySelector('summary + p');
-            if (note) note.textContent = '逐卷本地处理，不调用 AI。重开可找回队列和已接收原件；配置了 PDF 组件才可读取部分原页文字，不替代人工核对。';
+            const panel = element('documentQueuePanel');
+            files.accept = '.docx,.pdf,.tex,.md';
+            files.setAttribute('aria-label', '添加 Word、PDF、LaTeX 或 Markdown 到队列');
+            const title = panel.querySelector('summary');
+            if (title) title.textContent = '批量导入 Word、PDF、LaTeX 与 Markdown';
+            const note = panel.querySelector('summary + p');
+            if (note) note.textContent = '默认同时本地处理 4 份（最多 2 份 PDF），不调用 AI。完成的试卷可先校对，确认后才入库。文本请选单文件，PDF 能力取决于本机组件。';
+            const label = document.createElement('label');
+            label.textContent = '同时处理份数 ';
+            const select = document.createElement('select');
+            select.id = 'documentQueueConcurrency';
+            for (const count of ['1', '2', '3', '4']) select.add(new Option(count, count));
+            select.value = '4';
+            label.append(select);
+            files.after(label);
+            element('documentQueuePause').textContent = '已开始的试卷完成后暂停';
         }
         element('documentQueueStart').onclick = start;
         element('documentQueuePause').onclick = () => { stopRequested = true; render(); };
         for (const type of ['click', 'keydown', 'input', 'change', 'drop', 'paste']) {
             document.addEventListener(type, event => {
                 if ((running || editing) && event.target.closest?.('#importWorkspaceSection')
-                        && !event.target.closest('#documentQueuePanel')) {
+                        && !event.target.closest('#documentQueuePanel')
+                        && !(native && !editing && currentJob()?.questions?.length && event.target.closest('#parsedQuestionsWrapper'))) {
                     event.preventDefault();
                     event.stopImmediatePropagation();
                 }

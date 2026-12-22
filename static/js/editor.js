@@ -1368,6 +1368,8 @@ window.normalizeEditorFractions = normalizeEditorFractions;
             const button = document.getElementById('editQuestionFromPreviewBtn');
             if (!button) return;
             button.disabled = !isAvailable;
+            const studio = document.getElementById('studioFromBank');
+            if (studio) studio.disabled = !isAvailable || EditorState.mode !== 'question';
             button.setAttribute('aria-disabled', isAvailable ? 'false' : 'true');
             const pointButton = document.getElementById('editPointsFromPreview');
             if (pointButton) {
@@ -4465,6 +4467,33 @@ window.normalizeEditorFractions = normalizeEditorFractions;
             return preparedHtml;
         }
         window.renderQuestionPreviewContent = renderQuestionPreviewContent;
+
+        window.renderReadOnlyQuestionStem = function (stem, item, isCurrent) {
+            stem.style.removeProperty('display');
+            renderQuestionPreviewContent(stem, item.content, {
+                imageLayouts: item.image_layouts,
+                ...(isCurrent ? {referenceContext: {field:'content', source:item.content, sourceQuestionId:item.id,
+                    references:item.question_references || [], isCurrent}} : {}),
+            });
+            window.applyEditorFigureLayoutPreview(stem, item.content, {figureLayout:item, readOnly:true});
+            const safe = window.MathBankSafe.safeImageUrl;
+            const other = new Set([
+                ...window.MathBankImageAssets.spans(item.answer_markdown).map(image => safe(image.path)),
+                ...window.MathBankImageAssets.spans(item.review).map(image => safe(image.path)),
+                ...(item.answer_tikz_assets || []).map(asset => safe(asset.image_path)),
+            ]);
+            const shown = new Set(Array.from(stem.querySelectorAll('img'), img => safe(img.getAttribute('src'))));
+            for (const path of item.image_paths || []) {
+                const src = safe(path);
+                if (!src || shown.has(src) || other.has(src)) continue;
+                shown.add(src);
+                const img = document.createElement('img');
+                img.src = src;
+                img.alt = '题目配图';
+                img.loading = 'lazy';
+                stem.append(img);
+            }
+        };
 
         window.renderReadOnlyQuestionAnswer = function (container, item) {
             renderQuestionPreviewContent(container, item.answer_markdown, {imageLayouts: item.image_layouts});

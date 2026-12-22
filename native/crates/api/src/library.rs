@@ -46,7 +46,7 @@ pub fn handles(method: &str, path: &str) -> bool {
             | ["questions", "association-candidates"],
         )
         | ("POST", ["questions", "check-duplicates"] | ["format", "fractions"])
-        | ("POST", ["paper", "local-select"] | ["settings", "save"])
+        | ("POST", ["paper", "local-select" | "variants"] | ["settings", "save"])
         | ("GET" | "POST", ["config", "metadata"])
         | ("GET", ["config", "curriculum-presets", _])
         | ("POST", ["questions" | "knowledge-points"] | ["paper", "save"]) => true,
@@ -92,7 +92,7 @@ pub struct Library {
     policy: Arc<mathbank_core::config::Policy>,
     lifecycle: Arc<Mutex<()>>,
     transfers: Arc<Mutex<HashMap<String, String>>>,
-    document_queue: Arc<Mutex<Option<uuid::Uuid>>>,
+    document_queue: Arc<Mutex<HashSet<uuid::Uuid>>>,
 }
 #[derive(Debug)]
 pub struct Problem(pub u16, pub Box<Value>);
@@ -261,7 +261,7 @@ impl Library {
         if method == "POST" && route.as_slice() == ["config", "metadata"] {
             return curriculum::save(self, &meta, input);
         }
-        if method == "POST" && route.as_slice() == ["paper", "local-select"] {
+        if method == "POST" && matches!(route.as_slice(), ["paper", "local-select" | "variants"]) {
             if input
                 .get("expected_version_code")
                 .is_some_and(|v| !v.is_null() && v.as_str() != Some(active))
@@ -270,6 +270,9 @@ impl Library {
             }
             let db = ReadOnlyDatabase::open(self.project.database())
                 .map_err(|_| error(503, "题库无法读取"))?;
+            if route[1] == "variants" {
+                return selection::variants::find(db.connection(), active, input);
+            }
             return selection::local(db.connection(), active, input);
         }
         if method == "GET"

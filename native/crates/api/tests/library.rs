@@ -481,3 +481,28 @@ fn contention_and_fresh_duplicate_review() {
     )
     .unwrap();
 }
+
+#[test]
+fn v4_saved_paper_keeps_edits_separate_from_bank_and_other_papers() {
+    let (_lab, _root, s) = setup();
+    post(&s, &form("BANK ORIGINAL"));
+    let edited = json!({"title":"Edited","answer_mode":"answers_only","questions":[
+        {"id":1,"content_override":"PAPER EDIT","solution_space_lines":4}]});
+    s.request("POST", "/api/paper/save", &edited, None).unwrap();
+    let row = get(&s, "/api/papers/1")["data"].clone();
+    assert_eq!(row["answer_mode"], "answers_only");
+    assert_eq!(row["questions"][0]["solution_space_lines"], 4);
+    assert_eq!(row["questions"][0]["content_override"], "PAPER EDIT");
+    assert_eq!(row["questions"][0]["question"]["content"], "BANK ORIGINAL");
+    let other = json!({"title":"Other","questions":[{"id":1}]});
+    s.request("POST", "/api/paper/save", &other, None).unwrap();
+    assert!(get(&s, "/api/papers/2")["data"]["questions"][0]["content_override"].is_null());
+    assert_eq!(get(&s, "/api/questions/1")["content"], "BANK ORIGINAL");
+    for bad in [
+        json!({"questions":[{"id":1,"content_override":false}]}),
+        json!({"answer_mode":"invalid","questions":[{"id":1}]}),
+    ] {
+        assert!(s.request("POST", "/api/paper/save", &bad, None).is_err());
+    }
+    assert_eq!(get(&s, "/api/papers")["data"].as_array().unwrap().len(), 2);
+}

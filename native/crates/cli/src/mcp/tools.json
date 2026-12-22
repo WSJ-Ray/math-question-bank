@@ -1,0 +1,976 @@
+[
+  {
+    "name": "get_capabilities",
+    "description": "查看题量、题型、教材版本和本服务的能力。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false,
+      "required": []
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "search_knowledge_points",
+    "description": "按名称、编码或教材位置查知识点。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version_code": {
+          "type": "string",
+          "enum": [
+            "A",
+            "B",
+            "S",
+            "H",
+            "N",
+            "X"
+          ]
+        },
+        "compulsory": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "knowledge": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        }
+      },
+      "additionalProperties": false,
+      "required": []
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "search_questions",
+    "description": "按条件分页筛题，返回候选摘要和稳定 ID。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version_code": {
+          "type": "string",
+          "enum": [
+            "A",
+            "B",
+            "S",
+            "H",
+            "N",
+            "X"
+          ]
+        },
+        "compulsory": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "knowledge": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "qtype": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "difficulty": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "knowledge_query": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "knowledge_point_codes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "knowledge_point_mode": {
+          "type": "string",
+          "enum": [
+            "any",
+            "all"
+          ]
+        },
+        "knowledge_point_role": {
+          "type": "string",
+          "enum": [
+            "main",
+            "auxiliary",
+            "all"
+          ]
+        },
+        "knowledge_point_status": {
+          "type": "string",
+          "enum": [
+            "all",
+            "confirmed",
+            "suggested"
+          ]
+        },
+        "unlabeled": {
+          "type": "boolean"
+        },
+        "search_rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "content",
+                  "answer_markdown",
+                  "review",
+                  "source",
+                  "tags"
+                ]
+              },
+              "operator": {
+                "type": "string",
+                "enum": [
+                  "include",
+                  "exclude"
+                ]
+              },
+              "keyword": {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "keyword"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        "page_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "sort": {
+          "type": "string",
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": []
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_questions",
+    "description": "按稳定 ID 或网页题号取得题文；student 不返回答案或评析。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true
+        },
+        "seq_nums": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true
+        },
+        "profile": {
+          "type": "string",
+          "enum": [
+            "student",
+            "teaching",
+            "evidence"
+          ]
+        },
+        "version_code": {
+          "type": "string",
+          "enum": [
+            "A",
+            "B",
+            "S",
+            "H",
+            "N",
+            "X"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": []
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_question_images",
+    "description": "按题号、配图用途及从 1 起的序号读取安全转码的位图；不接收文件名。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "seq_num": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "content",
+            "answer",
+            "review"
+          ]
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "prefer_svg": {
+          "type": "boolean"
+        }
+      },
+      "required": []
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_related_questions",
+    "description": "只查看题库已关联的同组变式。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "seq_num": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        "page_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "version_code": {
+          "type": "string",
+          "enum": [
+            "A",
+            "B",
+            "S",
+            "H",
+            "N",
+            "X"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": []
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_statistics",
+    "description": "统计命中的总数，可按一至两个字段分组。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version_code": {
+          "type": "string",
+          "enum": [
+            "A",
+            "B",
+            "S",
+            "H",
+            "N",
+            "X"
+          ]
+        },
+        "compulsory": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "knowledge": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "qtype": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "difficulty": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "knowledge_query": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "knowledge_point_codes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "knowledge_point_mode": {
+          "type": "string",
+          "enum": [
+            "any",
+            "all"
+          ]
+        },
+        "knowledge_point_role": {
+          "type": "string",
+          "enum": [
+            "main",
+            "auxiliary",
+            "all"
+          ]
+        },
+        "knowledge_point_status": {
+          "type": "string",
+          "enum": [
+            "all",
+            "confirmed",
+            "suggested"
+          ]
+        },
+        "unlabeled": {
+          "type": "boolean"
+        },
+        "search_rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "content",
+                  "answer_markdown",
+                  "review",
+                  "source",
+                  "tags"
+                ]
+              },
+              "operator": {
+                "type": "string",
+                "enum": [
+                  "include",
+                  "exclude"
+                ]
+              },
+              "keyword": {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "keyword"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "group_by": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "type",
+              "difficulty",
+              "source",
+              "compulsory",
+              "chapter",
+              "knowledge"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false,
+      "required": []
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "sample_questions",
+    "description": "从所有命中题中不放回抽样；传入种子可复现。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version_code": {
+          "type": "string",
+          "enum": [
+            "A",
+            "B",
+            "S",
+            "H",
+            "N",
+            "X"
+          ]
+        },
+        "compulsory": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "knowledge": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "qtype": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "difficulty": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "knowledge_query": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "knowledge_point_codes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "knowledge_point_mode": {
+          "type": "string",
+          "enum": [
+            "any",
+            "all"
+          ]
+        },
+        "knowledge_point_role": {
+          "type": "string",
+          "enum": [
+            "main",
+            "auxiliary",
+            "all"
+          ]
+        },
+        "knowledge_point_status": {
+          "type": "string",
+          "enum": [
+            "all",
+            "confirmed",
+            "suggested"
+          ]
+        },
+        "unlabeled": {
+          "type": "boolean"
+        },
+        "search_rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "content",
+                  "answer_markdown",
+                  "review",
+                  "source",
+                  "tags"
+                ]
+              },
+              "operator": {
+                "type": "string",
+                "enum": [
+                  "include",
+                  "exclude"
+                ]
+              },
+              "keyword": {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "keyword"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "sample_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "seed": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sample_size"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "search_papers",
+    "description": "按标题、副标题或模板搜索正式保存的试卷。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        "page_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "paper_type": {
+          "type": "string",
+          "enum": [
+            "exam",
+            "quiz",
+            "exam_19"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": []
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_paper",
+    "description": "按正式试卷 ID 读取题目编号和分值。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        "page_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "paper_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "paper_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_import_catalog",
+    "description": "查询当前教材的册、章和小节。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "compulsory": {
+          "type": "string",
+          "maxLength": 100
+        }
+      },
+      "additionalProperties": false,
+      "required": []
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "plan_paper",
+    "description": "只读分组组卷：核对题量、分数、原卷和已关联变式；重叠候选由匹配器统一分配，缺题不放宽条件。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "version_code": {
+                "type": "string",
+                "enum": [
+                  "A",
+                  "B",
+                  "S",
+                  "H",
+                  "N",
+                  "X"
+                ]
+              },
+              "compulsory": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "chapter": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "knowledge": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "query": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "source": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "qtype": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "difficulty": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "knowledge_query": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "knowledge_point_codes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "minItems": 1,
+                "maxItems": 64,
+                "uniqueItems": true
+              },
+              "knowledge_point_mode": {
+                "type": "string",
+                "enum": [
+                  "any",
+                  "all"
+                ]
+              },
+              "knowledge_point_role": {
+                "type": "string",
+                "enum": [
+                  "main",
+                  "auxiliary",
+                  "all"
+                ]
+              },
+              "knowledge_point_status": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "confirmed",
+                  "suggested"
+                ]
+              },
+              "unlabeled": {
+                "type": "boolean"
+              },
+              "search_rules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "enum": [
+                        "all",
+                        "content",
+                        "answer_markdown",
+                        "review",
+                        "source",
+                        "tags"
+                      ]
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "include",
+                        "exclude"
+                      ]
+                    },
+                    "keyword": {
+                      "type": "string",
+                      "maxLength": 64,
+                      "minLength": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "keyword"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 8,
+                "uniqueItems": true
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "score": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 60
+              },
+              "has_answer": {
+                "type": "boolean"
+              },
+              "has_review": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "count"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "avoid_related": {
+          "type": "boolean"
+        },
+        "exclude_ids": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "exclude_paper_ids": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true
+        },
+        "used_in_papers": {
+          "type": "boolean"
+        },
+        "seed": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "groups"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  }
+]

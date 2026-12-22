@@ -1,6 +1,7 @@
 //! A source-bounded, offline paper planner. No supplier, image restoration,
 //! standards verification, usage-counter mutation or implicit AI fallback.
 use super::{bad, exams, Result};
+pub(super) mod variants;
 use mathbank_search::{reader, web};
 use regex::Regex;
 use rusqlite::{params_from_iter, types::Value as Sql, Connection};

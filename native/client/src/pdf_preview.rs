@@ -118,6 +118,7 @@ pub(super) fn open(
     let (title, filename) = match kind {
         "sheet" => ("MathBank · 答题卡 PDF 预览", "answer-sheet.pdf"),
         "paper" => ("MathBank · 试卷 PDF 预览", "paper.pdf"),
+        "answers" => ("MathBank · 答案与解析 PDF 预览", "answers.pdf"),
         _ => return Err("不支持的 PDF 预览类别".into()),
     };
     if encoded.len() > BODY_LIMIT.div_ceil(3) * 4 {

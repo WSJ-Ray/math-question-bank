@@ -6663,7 +6663,7 @@
             const current = () => card.isConnected !== false && parsedQuestionsData[index] === question
                 && card.__sourceQuestion === question && !(window.__mathbankNativeOnly && (
                     question.nativeQueueSaved || parsedQuestionSaveInFlight.has(question)
-                    || parsedBatchSaveInFlight || window.MathBankDocumentQueue?.active?.()));
+                    || parsedBatchSaveInFlight || window.MathBankDocumentQueue?.reviewBusy?.()));
             const change = callback => {
                 if (!current()) return;
                 question.knowledge_points = callback(KnowledgePointState.normalize(question.knowledge_points));

@@ -118,12 +118,14 @@ fn options(input: &Value, route: &str) -> Result<Value, Problem> {
     if !matches!(v["paper_type"].as_str(), Some("exam" | "quiz" | "exam_19")) {
         return Err(problem(400, "不支持的试卷模板。"));
     }
-    if route == "pdf" && !matches!(v["target"].as_str(), Some("paper" | "sheet")) {
+    if route == "pdf" && !matches!(v["target"].as_str(), Some("paper" | "sheet" | "answers")) {
         return Err(problem(400, "不支持的 PDF 导出目标。"));
     }
     if route == "pdf" && v["target"] == "sheet" {
         v.insert("paper_type".into(), "exam_19".into());
     }
+    mathbank_paper::answer_mode(v.get("answer_mode").unwrap_or(&Value::Null))
+        .map_err(|msg| problem(400, msg))?;
     if route == "word" {
         let e = v
             .entry("formula_mode".to_owned())
@@ -149,7 +151,7 @@ fn disposition(route: &str, options: &Value) -> String {
     if route == "pdf" {
         return format!(
             "inline; filename=\"{}\"",
-            mathbank_paper::pdf_filename(options["target"] == "sheet")
+            mathbank_paper::pdf_filename(options["target"].as_str().unwrap_or("paper"))
         );
     }
     let title = mathbank_paper::safe_filename(options["title"].as_str().unwrap_or(""));
@@ -158,7 +160,9 @@ fn disposition(route: &str, options: &Value) -> String {
         "bundle" => ("paper_bundle.zip", "_全套归档.zip"),
         "word" if options["as_single_docx"] == true => (
             "paper.docx",
-            if options["include_answers"] == true {
+            if options["include_answers"] == true && options["answer_mode"] == "answers_only" {
+                "_参考答案与解析.docx"
+            } else if options["include_answers"] == true {
                 "_含答案与解析.docx"
             } else {
                 ".docx"
@@ -335,6 +339,13 @@ mod tests {
             assert!(d.contains("filename*=utf-8''%E6%95%B0%E5%AD%A6") && !d.contains('\n'));
         }
         assert!(options(&json!({"as_single_docx":"false"}), "word").is_err());
+        let answers = options(
+            &json!({"target":"answers","answer_mode":"answers_only"}),
+            "pdf",
+        )
+        .unwrap();
+        assert!(disposition("pdf", &answers).contains("answers_"));
+        assert!(options(&json!({"answer_mode":"invalid"}), "word").is_err());
     }
     #[test]
     fn static_tikz_prevalidation_does_not_consult_a_model() {

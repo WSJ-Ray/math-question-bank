@@ -1,0 +1,42 @@
+[
+  {
+    "name": "plan_practice",
+    "title": "分组选题，回网页编辑",
+    "description": "选两道单选和一道解答，够题后暂存供网页编辑。",
+    "argument": "topic",
+    "default": "函数单调性",
+    "template": "请用 MathBank 围绕「{}」选 2 道单选题，每题 5 分，再选 1 道解答题，10 分。要求有答案，同组变式只取一道。核对题干和配图，列出题号和出处。够题就暂存到「助手选题」，我回网页继续编排，缺题请说明。"
+  },
+  {
+    "name": "follow_up_quiz",
+    "title": "参考上次周测",
+    "description": "参考最近保存的同名试卷，排除旧题和已关联变式，只给候选。",
+    "argument": "title",
+    "default": "周测",
+    "template": "请在 MathBank 找到最近保存、标题含「{}」的试卷，告诉我卷名、题型和分值。沿用这个结构另选题，避开原卷及其同组变式。先给题号、出处和缺口，等我确认再暂存。"
+  },
+  {
+    "name": "read_figures",
+    "title": "只看题干和配图",
+    "description": "查看三道题的学生题干和原图，省略答案与评析。",
+    "argument": "topic",
+    "default": "立体几何",
+    "template": "请从 MathBank 找 3 道带题干图的「{}」题，一起给出题号、出处、完整题干和原图。只读学生题干，不要答案、评析或解析图。缺图请标明。"
+  },
+  {
+    "name": "check_originals",
+    "title": "校订已有题目",
+    "description": "复核指定的题库原题，有据可查的改动交给教师确认。",
+    "argument": "numbers",
+    "default": "#1、#2",
+    "template": "请核对 MathBank 网页题号 {} 的原题、解析、配图和评析。逐题独立验算，对确认有误的地方用 propose_corrections 提交待审校订，列出原题号、修改理由和建议编号。存疑处单独说明，不新增题目，不改本卷题文，不调用额外模型 API。"
+  },
+  {
+    "name": "export_pair",
+    "title": "导出学生卷和教师卷",
+    "description": "选三道有答案的练习，核对后生成两份 Word 试卷文件。",
+    "argument": "topic",
+    "default": "函数单调性",
+    "template": "请从 MathBank 找 3 道考查「{}」且有答案的题，核对题干、配图、解析和评析，列出题号和出处，导出 Word 学生卷和教师卷。"
+  }
+]

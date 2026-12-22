@@ -21,6 +21,24 @@ pub const LATEX_EXPORT: Duration = Duration::from_secs(300);
 pub const WORD_CONVERSION: Duration = Duration::from_secs(300);
 pub const RUNTIME_DOWNLOAD: Duration = Duration::from_secs(120);
 pub const RUNTIME_PROBE: Duration = Duration::from_secs(30);
+/// A local edit belongs to this paper item, never to the source question.
+pub fn content_override(item: &Value) -> std::result::Result<Option<&str>, &'static str> {
+    match &item["content_override"] {
+        Value::Null => Ok(None),
+        Value::String(s) if !s.trim().is_empty() && s.chars().count() <= 500_000 => Ok(Some(s)),
+        _ => Err("本卷题文须为非空文本，且不能超过 50 万字。"),
+    }
+}
+
+pub fn answer_mode(value: &Value) -> std::result::Result<&'static str, &'static str> {
+    match value {
+        Value::Null => Ok("with_questions"),
+        Value::String(s) if s == "with_questions" => Ok("with_questions"),
+        Value::String(s) if s == "answers_only" => Ok("answers_only"),
+        _ => Err("请选择「单独答案」或「题目＋答案」。"),
+    }
+}
+
 pub fn templates(p: &Project) -> PathBuf {
     p.root().join("templates")
 }
@@ -155,10 +173,14 @@ pub fn safe_filename(title: &str) -> String {
     }
     safe.into()
 }
-pub fn pdf_filename(sheet: bool) -> String {
+pub fn pdf_filename(target: &str) -> String {
     format!(
         "{}_{}.pdf",
-        if sheet { "sheet" } else { "paper" },
+        match target {
+            "sheet" => "sheet",
+            "answers" => "answers",
+            _ => "paper",
+        },
         chrono::Local::now().format("%Y%m%d_%H%M%S")
     )
 }
@@ -274,7 +296,11 @@ pub fn export(p: &Project, route: &str, payload: &Value, questions: &[Value]) ->
         let mut native = 0;
         let mut fallback = 0;
         let modes = if route == "pdf" || route == "word" && single {
-            vec![payload["include_answers"].as_bool().unwrap_or(false) && !sheet]
+            vec![
+                (payload["include_answers"].as_bool().unwrap_or(false)
+                    || route == "pdf" && payload["target"] == "answers")
+                    && !sheet,
+            ]
         } else {
             vec![false, true]
         };
@@ -311,10 +337,12 @@ pub fn export(p: &Project, route: &str, payload: &Value, questions: &[Value]) ->
                     mime = word::mime();
                     bytes = Some(doc);
                 } else {
-                    contents.insert(
-                        format!("{safe}{}.docx", if teacher { "_含答案与解析" } else { "" }),
-                        doc,
-                    );
+                    let suffix = match (teacher, payload["answer_mode"].as_str()) {
+                        (false, _) => "",
+                        (true, Some("answers_only")) => "_参考答案与解析",
+                        (true, _) => "_含答案与解析",
+                    };
+                    contents.insert(format!("{safe}{suffix}.docx"), doc);
                 }
             } else {
                 let source = render::latex(&d, notice);

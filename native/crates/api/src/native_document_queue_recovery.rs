@@ -309,8 +309,12 @@ pub(super) fn respond(
                     body(&intent, completed(&recoveries, id, &intent)?, false),
                 ));
             }
-            if guard.is_some() {
-                return Err(error(409, "另一份本地原件正在处理，请待本次完成。"));
+            let task = identifier(&receipt.id).ok_or_else(failed)?;
+            if guard.contains(&task) {
+                return Err(error(409, "这份本地原件正在处理，请待本次完成。"));
+            }
+            if guard.len() >= MAX_ACTIVE {
+                return Err(error(429, "本地队列已有四份原件正在处理。"));
             }
             if ids(&recoveries)?.len() >= MAX_ATTEMPTS {
                 return Err(error(429, "此原件的选页核对回执已达保留上限。"));
@@ -326,8 +330,7 @@ pub(super) fn respond(
             };
             files::descend(library.project.root(), &recoveries, true).map_err(|_| failed())?;
             write_file(&intent_path(&recoveries, id), &intent, RECEIPT_LIMIT)?;
-            let task = identifier(&receipt.id).ok_or_else(failed)?;
-            *guard = Some(task);
+            guard.insert(task);
             drop(guard);
             let _active = Active(library, task);
             let ranges = intent

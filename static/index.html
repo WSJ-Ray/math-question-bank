@@ -79,6 +79,7 @@
     <script src="/static/lib/dompurify/purify.min.js"></script>
 
     <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/static/css/lesson-studio.css">
     <link rel="stylesheet" href="/static/css/knowledge-points.css">
 </head>
 <body class="h-screen overflow-hidden text-slate-800 font-sans antialiased flex">
@@ -1096,6 +1097,7 @@
                     <i class="fa-solid fa-file-invoice text-indigo-500"></i>
                     <span>题目详情</span>
                 </h2>
+                    <button type="button" id="studioFromBank" disabled class="bank-detail-edit-btn glass-btn rounded-xl"><i class="fa-solid fa-chalkboard" aria-hidden="true"></i> 讲题</button>
                 <button type="button" id="editQuestionFromPreviewBtn" disabled onclick="openQuestionEditorModal()" class="bank-detail-edit-btn glass-btn-primary rounded-xl" aria-label="编辑当前题目">
                     <i class="fa-solid fa-pen" aria-hidden="true"></i>
                     <span>编辑</span>
@@ -1237,6 +1239,7 @@
                                 <strong><i class="fa-solid fa-file-lines" aria-hidden="true"></i> 试卷预览</strong>
                                 <small>实时 A4 分页、卷面管理与导出</small>
                             </div>
+                                <button type="button" id="studioFromPaper" class="glass-btn" title="按卷面顺序讲题" disabled><i class="fa-solid fa-chalkboard" aria-hidden="true"></i> 整卷讲题</button>
                             <span class="paper-live-badge"><span aria-hidden="true"></span> 实时预览</span>
                         </div>
                         <div class="flex-1 flex flex-col overflow-hidden" id="paperCanvasSection">
@@ -2530,6 +2533,93 @@
     <script src="/static/js/import.js"></script>
     <script src="/static/js/document-import-session.js"></script>
     <script src="/static/js/document-import-queue.js"></script>
+    <dialog id="studioDialog" class="lesson-studio" aria-labelledby="studioTitle">
+        <div class="lesson-shell">
+            <header class="lesson-bar">
+                <h1 id="studioTitle">讲题台</h1>
+                <span id="studioOrigin"></span>
+                <div class="lesson-tools">
+                    <button id="studioFont" type="button" aria-pressed="false">大字</button>
+                    <button id="studioFullscreen" type="button" aria-pressed="false">全屏</button>
+                    <button id="studioClose" type="button" aria-label="退出讲题" title="退出讲题" autofocus><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                </div>
+            </header>
+            <div class="lesson-desk">
+                <div class="lesson-panes">
+                    <section class="lesson-reading" id="studioReading" tabindex="0" aria-labelledby="studioQuestion">
+                        <div class="lesson-page">
+                            <div class="lesson-title"><h2 id="studioQuestion">正在读题…</h2><p id="studioMeta"></p></div>
+                            <div id="studioStem" class="question-stem-preview preview-box"></div>
+                            <p id="studioStatus" role="status"></p>
+                            <button id="studioRetry" type="button" hidden>重新读取</button>
+                            <svg id="studioInkSheet" class="lesson-ink-sheet" aria-hidden="true"><defs></defs><g></g><circle hidden></circle></svg>
+                        </div>
+                    </section>
+                    <section class="lesson-reading" id="studioSolution" tabindex="0" aria-labelledby="studioSolutionTitle" hidden>
+                        <div class="lesson-page">
+                            <h2 id="studioSolutionTitle">答案与解析</h2>
+                            <div id="studioAnswer" class="question-stem-preview preview-box"></div>
+                            <svg id="studioAnswerInk" class="lesson-ink-sheet" aria-hidden="true"><defs></defs><g></g><circle hidden></circle></svg>
+                        </div>
+                    </section>
+                </div>
+                <nav id="studioNavigator" class="lesson-navigator" aria-labelledby="studioNavigatorTitle" hidden>
+                    <div class="lesson-navigator-heading">
+                        <h2 id="studioNavigatorTitle">试卷题目</h2>
+                        <span id="studioPosition" aria-live="polite"></span>
+                    </div>
+                    <ol id="studioQuestionList" class="lesson-question-list"></ol>
+                    <div class="lesson-paging">
+                        <button type="button" id="studioPrev" aria-label="上一题" title="上一题（←）"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+                        <button type="button" id="studioNext" aria-label="下一题" title="下一题（→）"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+                    </div>
+                </nav>
+            </div>
+            <footer class="lesson-footer">
+                <div class="lesson-annotation" role="group" aria-label="临时批注，退出讲题后清空">
+                    <div class="lesson-annotation-modes" role="group" aria-label="批注模式">
+                        <button id="studioSelect" type="button" data-ink-mode="select" aria-pressed="true" title="选择与滚动"><i class="fa-solid fa-arrow-pointer" aria-hidden="true"></i><span>选择</span></button>
+                        <button id="studioPen" type="button" data-ink-mode="pen" aria-pressed="false" aria-expanded="false" aria-controls="studioInkOptions" title="画笔与设置"><i class="fa-solid fa-pen" aria-hidden="true"></i><span>画笔</span></button>
+                        <div class="lesson-eraser-tool">
+                            <button id="studioEraser" type="button" data-ink-mode="eraser" aria-pressed="false" aria-expanded="false" aria-controls="studioEraserOptions" title="板擦与设置"><i class="fa-solid fa-eraser" aria-hidden="true"></i><span>板擦</span></button>
+                            <div id="studioEraserOptions" class="lesson-ink-options" role="group" aria-label="板擦大小" hidden>
+                                <div class="lesson-ink-options-group">
+                                    <button type="button" data-eraser-width="16" aria-pressed="false" aria-label="小板擦" title="小板擦"><span class="lesson-eraser-sample" style="--sample-size: 12px"></span></button>
+                                    <button type="button" data-eraser-width="32" aria-pressed="true" aria-label="中板擦" title="中板擦"><span class="lesson-eraser-sample" style="--sample-size: 19px"></span></button>
+                                    <button type="button" data-eraser-width="56" aria-pressed="false" aria-label="大板擦" title="大板擦"><span class="lesson-eraser-sample" style="--sample-size: 26px"></span></button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="studioInkOptions" class="lesson-ink-options" role="group" aria-label="画笔设置" hidden>
+                        <div class="lesson-ink-options-group" role="group" aria-label="笔迹粗细">
+                            <button type="button" data-pen-width="3" aria-pressed="true" aria-label="细笔" title="细笔"><span class="lesson-width-sample" style="--sample-size: 3px"></span></button>
+                            <button type="button" data-pen-width="5" aria-pressed="false" aria-label="中笔" title="中笔"><span class="lesson-width-sample" style="--sample-size: 5px"></span></button>
+                            <button type="button" data-pen-width="8" aria-pressed="false" aria-label="粗笔" title="粗笔"><span class="lesson-width-sample" style="--sample-size: 8px"></span></button>
+                        </div>
+                        <div class="lesson-ink-options-group" role="group" aria-label="笔迹颜色">
+                            <button type="button" data-pen-color="#da3c3b" aria-pressed="true" aria-label="红色" title="红色"><span class="lesson-color-sample" style="--ink-sample: #da3c3b"></span></button>
+                            <button type="button" data-pen-color="#c87514" aria-pressed="false" aria-label="橙色" title="橙色"><span class="lesson-color-sample" style="--ink-sample: #c87514"></span></button>
+                            <button type="button" data-pen-color="#3182dc" aria-pressed="false" aria-label="蓝色" title="蓝色"><span class="lesson-color-sample" style="--ink-sample: #3182dc"></span></button>
+                            <button type="button" data-pen-color="#ffffff" aria-pressed="false" aria-label="白色" title="白色"><span class="lesson-color-sample" style="--ink-sample: #fff"></span></button>
+                            <button type="button" data-pen-color="#252a29" aria-pressed="false" aria-label="黑色" title="黑色"><span class="lesson-color-sample" style="--ink-sample: #252a29"></span></button>
+                            <label class="lesson-custom-color" title="自定义颜色">
+                                <span class="lesson-color-sample lesson-custom-sample" aria-hidden="true"></span>
+                                <input id="studioCustomColor" type="color" value="#7853b6" aria-label="自定义画笔颜色">
+                            </label>
+                        </div>
+                    </div>
+                    <div class="lesson-annotation-history" role="group" aria-label="批注编辑">
+                        <button id="studioInkUndo" type="button" disabled><i class="fa-solid fa-rotate-left" aria-hidden="true"></i><span>撤销</span></button>
+                        <button id="studioInkRedo" type="button" disabled><i class="fa-solid fa-rotate-right" aria-hidden="true"></i><span>重做</span></button>
+                        <button id="studioInkClear" type="button" disabled title="清空本题批注"><i class="fa-solid fa-trash-can" aria-hidden="true"></i><span>清空</span></button>
+                    </div>
+                </div>
+                <button type="button" id="studioReveal" aria-controls="studioSolution" aria-expanded="false"><i class="fa-solid fa-table-columns" aria-hidden="true"></i><span>答案分栏</span></button>
+            </footer>
+        </div>
+    </dialog>
+    <script src="/static/js/lesson-studio.js"></script>
     <script src="/static/js/paper.js"></script>
     <script src="/static/js/dashboard.js"></script>
     <script src="/static/js/workspace.js"></script>

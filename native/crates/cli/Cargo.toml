@@ -13,6 +13,7 @@ path = "src/main.rs"
 mupdf = ["mathbank-api/mupdf"]
 
 [dependencies]
+base64.workspace = true
 mathbank-core.workspace = true
 mathbank-api.workspace = true
 mathbank-tasks.workspace = true
@@ -25,3 +26,7 @@ mathbank-paper.workspace = true
 mathbank-storage.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+tempfile.workspace = true
