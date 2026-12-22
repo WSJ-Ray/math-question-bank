@@ -1836,7 +1836,7 @@
                         <div class="flex-1">
                             <div class="flex items-center space-x-2">
                                 <h4 class="font-bold text-base text-slate-800 dark:text-white">MathBank 本地数学题库系统</h4>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand-600 text-white" id="aboutCurrentVersionBadge">v2.0.1</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand-600 text-white" id="aboutCurrentVersionBadge"></span>
                             </div>
                             <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">本地轻量化数学题库</p>
                         </div>
@@ -1850,14 +1850,14 @@
                                     <i class="fa-solid fa-arrows-rotate text-brand-500"></i>
                                     <span>版本更新检查</span>
                                 </span>
-                                <p class="text-[11px] text-slate-400" id="aboutUpdateStatusText">点击右侧按钮立即检查 GitHub Release 更新</p>
+                                <p class="text-[11px] text-slate-400" id="aboutUpdateStatusText" role="status">检查 GitHub Releases 上的正式版本。</p>
                             </div>
                             <div class="flex items-center space-x-2 shrink-0">
-                                <button type="button" onclick="checkAppUpdateManually(true)" id="btnCheckUpdateManual" class="px-3 py-1.5 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-600 dark:bg-brand-500/20 dark:text-brand-200 font-bold text-xs transition-all active:scale-95 flex items-center space-x-1.5">
+                                <button type="button" onclick="checkAppUpdateManually()" id="btnCheckUpdateManual" class="min-h-[44px] px-3 py-1.5 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-600 dark:bg-brand-500/20 dark:text-brand-200 font-bold text-xs transition-all active:scale-95 flex items-center space-x-1.5">
                                     <i class="fa-solid fa-rotate text-[11px]" id="checkUpdateSpinIcon"></i>
                                     <span>立即检查更新</span>
                                 </button>
-                                <button type="button" onclick="previewUpdateModalDemo()" class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs transition-all active:scale-95 flex items-center space-x-1.5" title="查看新版本更新公告与下载信息">
+                                <button type="button" onclick="showUpdateDetails()" id="btnShowUpdateDetails" class="hidden min-h-[44px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs transition-all active:scale-95 flex items-center space-x-1.5" title="查看新版本更新公告与下载信息">
                                     <i class="fa-solid fa-eye text-[11px]"></i>
                                     <span>新版本信息</span>
                                 </button>
@@ -1877,14 +1877,14 @@
 
                     <!-- Links & Environmental Details -->
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                        <a href="https://github.com/JudgePeach/math-question-bank" target="_blank" class="p-3 rounded-xl border border-slate-200/70 dark:border-slate-700/70 hover:border-brand-500/50 hover:bg-slate-50/50 dark:hover:bg-slate-800 transition-all flex items-center justify-between group">
+                        <a id="aboutGithubRepoLink" target="_blank" rel="noopener noreferrer" class="p-3 rounded-xl border border-slate-200/70 dark:border-slate-700/70 hover:border-brand-500/50 hover:bg-slate-50/50 dark:hover:bg-slate-800 transition-all flex items-center justify-between group">
                             <div class="flex items-center space-x-2 text-slate-700 dark:text-slate-300">
                                 <i class="fa-brands fa-github text-base"></i>
                                 <span class="font-medium">GitHub 开源主页</span>
                             </div>
                             <i class="fa-solid fa-arrow-up-right-from-square text-[10px] text-slate-400 group-hover:text-brand-500"></i>
                         </a>
-                        <a href="https://github.com/JudgePeach/math-question-bank/releases" target="_blank" class="p-3 rounded-xl border border-slate-200/70 dark:border-slate-700/70 hover:border-brand-500/50 hover:bg-slate-50/50 dark:hover:bg-slate-800 transition-all flex items-center justify-between group">
+                        <a id="aboutReleasesLink" target="_blank" rel="noopener noreferrer" class="p-3 rounded-xl border border-slate-200/70 dark:border-slate-700/70 hover:border-brand-500/50 hover:bg-slate-50/50 dark:hover:bg-slate-800 transition-all flex items-center justify-between group">
                             <div class="flex items-center space-x-2 text-slate-700 dark:text-slate-300">
                                 <i class="fa-solid fa-tags text-base text-brand-500"></i>
                                 <span class="font-medium">Releases 发布页面</span>
@@ -1916,10 +1916,10 @@
                     </div>
                     <div>
                         <div class="flex items-center space-x-2">
-                            <h3 class="font-bold text-lg text-slate-800 dark:text-white" id="updateModalTitle">发现新版本 v2.0.1</h3>
-                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand-50 text-brand-600 dark:bg-brand-500/20 dark:text-brand-200 border border-brand-200 dark:border-brand-500/30" id="updateModalBadge">NEW RELEASE</span>
+                            <h3 class="font-bold text-lg text-slate-800 dark:text-white" id="updateModalTitle">发现新版本</h3>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand-50 text-brand-600 dark:bg-brand-500/20 dark:text-brand-200 border border-brand-200 dark:border-brand-500/30" id="updateModalBadge"></span>
                         </div>
-                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5" id="updateModalDate">发布于 2026-08-09</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5" id="updateModalDate"></p>
                     </div>
                 </div>
                 <button type="button" data-modal-close onclick="closeUpdateModal()" aria-label="关闭版本更新弹窗" class="glass-btn w-9 h-9 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:text-slate-400 dark:hover:text-slate-200 transition-all">
@@ -1939,50 +1939,6 @@
                     </div>
                 </div>
 
-                <div class="bg-amber-50/80 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 rounded-xl p-3 flex items-start space-x-2.5">
-                    <i class="fa-solid fa-shield-halved text-amber-500 text-sm mt-0.5"></i>
-                    <div class="text-[11px] leading-relaxed text-amber-800 dark:text-amber-200">
-                        <span class="font-bold">覆盖升级前：</span>先用右上角电源按钮安全关闭题库，确认后台已经停止；解压后只把新版文件夹里的内容合并到原目录，不要删除或用 Finder 整体替换原文件夹。数据库、密钥、备份和上传图片应保留在原目录中。
-                    </div>
-                </div>
-
-                <!-- Platform Download Buttons -->
-                <div class="space-y-2">
-                    <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400 block">选择您的系统下载便携升级包：</span>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" id="updateDownloadButtons">
-                        <!-- macOS Download Button -->
-                        <a id="btnDownloadMac" href="#" target="_blank" class="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-brand-500 hover:bg-brand-50/40 dark:hover:bg-slate-700 transition-all flex items-center justify-between group shadow-sm">
-                            <div class="flex items-center space-x-2.5">
-                                <i class="fa-brands fa-apple text-xl text-slate-700 dark:text-slate-200 group-hover:text-brand-600"></i>
-                                <div>
-                                    <span class="font-bold text-xs text-slate-800 dark:text-slate-100 block">macOS 便携包</span>
-                                    <span class="text-[10px] text-slate-400 block" id="macDownloadSize">.zip 格式</span>
-                                </div>
-                            </div>
-                            <i class="fa-solid fa-download text-xs text-slate-400 group-hover:text-brand-600"></i>
-                        </a>
-
-                        <!-- Windows Download Button -->
-                        <a id="btnDownloadWin" href="#" target="_blank" class="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-brand-500 hover:bg-brand-50/40 dark:hover:bg-slate-700 transition-all flex items-center justify-between group shadow-sm">
-                            <div class="flex items-center space-x-2.5">
-                                <i class="fa-brands fa-windows text-xl text-blue-500 group-hover:text-brand-600"></i>
-                                <div>
-                                    <span class="font-bold text-xs text-slate-800 dark:text-slate-100 block">Windows 便携包</span>
-                                    <span class="text-[10px] text-slate-400 block" id="winDownloadSize">.zip 格式</span>
-                                </div>
-                            </div>
-                            <i class="fa-solid fa-download text-xs text-slate-400 group-hover:text-brand-600"></i>
-                        </a>
-                    </div>
-                </div>
-
-                <!-- Git Pull Tip (if git user) -->
-                <div id="updateGitTip" class="bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl p-3 flex items-start space-x-2.5">
-                    <i class="fa-brands fa-git-alt text-orange-500 text-sm mt-0.5"></i>
-                    <div class="text-[11px] text-slate-600 dark:text-slate-300">
-                        <span class="font-bold">开发者快捷升级：</span>检测到您正使用 Git 源码运行，可直接在终端执行 <code class="bg-white dark:bg-slate-900 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-600 font-mono text-brand-600 dark:text-brand-500">git pull</code> 一键热更新。
-                    </div>
-                </div>
             </div>
 
             <!-- Modal Footer Actions -->
@@ -1993,7 +1949,7 @@
                 </button>
                 <div class="flex items-center space-x-2">
                     <button type="button" onclick="closeUpdateModal()" class="glass-btn px-4 py-2 rounded-xl text-xs font-medium text-slate-500">稍后再说</button>
-                    <a id="btnViewOnGithub" href="https://github.com/JudgePeach/math-question-bank/releases" target="_blank" class="glass-btn-primary px-5 py-2 rounded-xl font-medium text-xs flex items-center space-x-1.5">
+                    <a id="btnViewOnGithub" target="_blank" rel="noopener noreferrer" class="glass-btn-primary min-h-[44px] px-5 py-2 rounded-xl font-medium text-xs flex items-center space-x-1.5">
                         <i class="fa-brands fa-github"></i>
                         <span>前往 GitHub 查看</span>
                     </a>

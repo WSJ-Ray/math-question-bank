@@ -51,12 +51,36 @@ fn word_defaults_and_explicit_empty_glyphs_do_not_create_or_move_marks() {
     for (expr, expected) in [
         (format!("<m:bar>{base}</m:bar>"), r"$\underline{x}$"),
         (
+            format!("<m:bar><m:barPr><m:pos/></m:barPr>{base}</m:bar>"),
+            r"$\underline{x}$",
+        ),
+        (
+            format!(r#"<m:bar><m:barPr><m:pos m:val="top"/></m:barPr>{base}</m:bar>"#),
+            r"$\overline{x}$",
+        ),
+        (
             format!("<m:groupChr>{base}</m:groupChr>"),
             r"$\underbrace{x}$",
         ),
         (
             format!("<m:groupChr><m:groupChrPr><m:chr/></m:groupChrPr>{base}</m:groupChr>"),
             "$x$",
+        ),
+        (
+            format!(r#"<m:groupChr><m:groupChrPr><m:chr m:val="⏞"/><m:pos m:val="top"/></m:groupChrPr>{base}</m:groupChr>"#),
+            r"$\overbrace{x}$",
+        ),
+        (
+            format!(r#"<m:d><m:dPr><m:sepChr m:val="‖"/></m:dPr>{base}{base}</m:d>"#),
+            r"$\left(x\middle\Vert x\right)$",
+        ),
+        (
+            format!("<m:nary><m:naryPr><m:chr/></m:naryPr>{base}</m:nary>"),
+            "$x$",
+        ),
+        (
+            format!(r#"<m:nary><m:naryPr><m:chr val="∑"/><m:subHide m:val="0"/><m:supHide m:val="false"/></m:naryPr><m:sub>{run}</m:sub><m:sup>{run}</m:sup>{base}</m:nary>"#),
+            r"$\sum_{x}^{x} x$",
         ),
         (
             format!("<m:d><m:dPr><m:begChr/><m:sepChr/></m:dPr>{base}{base}</m:d>"),
@@ -69,6 +93,11 @@ fn word_defaults_and_explicit_empty_glyphs_do_not_create_or_move_marks() {
         assert_eq!(r.markdown, expected);
     }
     for expr in [
+        format!(r#"<m:groupChr><m:groupChrPr><m:pos m:val="top"/></m:groupChrPr>{base}</m:groupChr>"#),
+        format!(r#"<m:groupChr><m:groupChrPr><m:chr m:val="→"/></m:groupChrPr>{base}</m:groupChr>"#),
+        format!(r#"<m:bar><m:barPr><m:pos m:val="future"/></m:barPr>{base}</m:bar>"#),
+        format!(r#"<m:d><m:dPr><m:begChr m:val="★"/></m:dPr>{base}{base}</m:d>"#),
+        format!("<m:nary><m:naryPr><m:subHide/></m:naryPr><m:sub>{run}</m:sub>{base}</m:nary>"),
         format!("<m:rad><m:radPr><m:degHide/></m:radPr><m:deg>{run}</m:deg>{base}</m:rad>"),
         format!(r#"<m:bar><m:barPr><m:pos m:val="bot" val="top"/></m:barPr>{base}</m:bar>"#),
     ] {

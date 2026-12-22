@@ -56,6 +56,8 @@ For a local installer, use a clean checkout with the offline dependencies prepar
 
 ## Everyday work
 
+Use **Settings → About → Check for updates** to check [WSJ-Ray’s GitHub Releases](https://github.com/WSJ-Ray/math-question-bank/releases) for a stable version. Open the release page to read the notes and choose the package for your platform. The check reads release metadata, and installation is manual.
+
 1. In **Question bank**, add a question and check its math, pictures, source and curriculum location. Display numbers follow the current order; relations, saved exams and Agent reads use stable IDs.
 2. In **Import**, prepare review materials from supported Markdown, TeX and Word files. Word review covers text, formulas and images where their source and association can be checked. When that evidence is insufficient, keep the source or preview for review. Processing a queue does not insert questions; only explicit import does. A missing response is checked by its existing request ID, not resent automatically.
 3. In **Exam builder**, choose questions, adjust layout and points, then check the A4 or separate A3 answer-sheet preview. Verify actual PDF and DOCX output independently. PDF generally needs local XeLaTeX; editable Word formulas generally need local Pandoc. Missing components are reported rather than installed by the app.
@@ -93,7 +95,3 @@ git worktree add --detach ../mathbank-python-history 9ffe3ee54430db0b7055ddc6a61
 Read the historical README and run historical commands only in that directory. Do not copy the Python runtime, lockfiles, scripts or tests back into current `main`. Some reports separately pin the P0 comparison revision or other evidence commits; those references do not add a Python dependency to the current app. See [Current and historical validation entry points](native/validation/README.md).
 
 [GNU AGPLv3 license](LICENSE).
-
-## QQ user group
-
-Group ID: `1107557945`. See the [group QR code](docs/images/qq-user-group.jpg).

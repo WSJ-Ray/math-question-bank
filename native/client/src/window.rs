@@ -1,5 +1,6 @@
 use crate::bridge::{Bridge, Request, Response};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use mathbank_api::native_runtime::{is_project_link, UPDATE_CHECK_PATH};
 use std::{
     fs,
     io::Write,
@@ -86,6 +87,25 @@ async fn save_export(
     .map_err(|_| "文件未保存，请检查空间与写入权限")?;
     *folder.lock().unwrap() = Some(directory);
     Ok(true)
+}
+
+fn open_project_link(url: &tauri::Url) {
+    if !is_project_link(url.as_str()) {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    let Some(opener) = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|path| path.join("explorer.exe"))
+    else {
+        return;
+    };
+    #[cfg(target_os = "macos")]
+    let opener = "/usr/bin/open";
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let opener = "xdg-open";
+    let _ = std::process::Command::new(opener).arg(url.as_str()).spawn();
 }
 
 #[tauri::command]
@@ -197,12 +217,21 @@ fn resource(
     res: &mut tauri::http::Response<std::borrow::Cow<'static, [u8]>>,
 ) {
     let path = req.uri().path();
+    // The same library can reopen its WebView profile with a newer executable.
+    if matches!(path, "/" | "/index.html")
+        || path.starts_with("/static/js/")
+        || path.starts_with("/static/css/")
+    {
+        res.headers_mut()
+            .insert("cache-control", "no-store".parse().unwrap());
+        return;
+    }
     if !path.starts_with("/static/uploads/") && !path.starts_with("/api/") {
         return;
     }
     *res.status_mut() = tauri::http::StatusCode::NOT_FOUND;
     *res.body_mut() = std::borrow::Cow::Borrowed(b"");
-    if req.method() != "GET" {
+    if req.method() != "GET" || path == UPDATE_CHECK_PATH {
         return;
     }
     let request = Request {
@@ -324,7 +353,10 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
                     .data_directory(state.join("webview"))
                     .disable_drag_drop_handler()
                     .on_navigation(local)
-                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                    .on_new_window(|url, _| {
+                        open_project_link(&url);
+                        tauri::webview::NewWindowResponse::Deny
+                    })
                     .on_web_resource_request(move |req, res| resource(&resources, req, res))
                     .initialization_script(init);
             let builder = if let Some(script) = probe {

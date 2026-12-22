@@ -261,7 +261,13 @@ async fn request(State(s): State<Server>, req: Request) -> Response {
                 "cross-origin-resource-policy",
                 HeaderValue::from_static("same-origin"),
             );
-            if alias_icon {
+            // Embedded UI paths are stable across builds. Keep a new index and its
+            // scripts/styles together without relying on source file timestamps.
+            if name.starts_with("js/") || name.starts_with("css/") {
+                result
+                    .headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            } else if alias_icon {
                 result.headers_mut().insert(
                     header::CACHE_CONTROL,
                     HeaderValue::from_static("no-cache, no-store, must-revalidate"),

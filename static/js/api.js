@@ -2951,305 +2951,129 @@
         // ----------------- App Version & Update Management -----------------
 
         let latestReleaseCache = null;
+        let checkingUpdate = false;
+        let updateCheckError = '';
         const IGNORED_UPDATE_KEY = 'mathbank_ignored_update_version';
-        const LAST_CHECK_TIME_KEY = 'mathbank_last_update_check_time';
 
-        // Check if user is on Mac or Windows
-        function getClientOS() {
-            const ua = navigator.userAgent || '';
-            if (/macintosh|mac os x/i.test(ua)) return 'macOS';
-            if (/windows|win32/i.test(ua)) return 'Windows';
-            return 'Other';
-        }
-
-        // Open update modal with data
-        window.openUpdateModal = function(releaseData) {
-            if (!releaseData) return;
+        function openUpdateModal(release) {
             const modal = document.getElementById('updateModal');
-            if (!modal) return;
+            if (!modal || !release.has_update) return;
 
-            const titleEl = document.getElementById('updateModalTitle');
-            const badgeEl = document.getElementById('updateModalBadge');
-            const dateEl = document.getElementById('updateModalDate');
-            const bodyEl = document.getElementById('updateModalBody');
-            const btnGithub = document.getElementById('btnViewOnGithub');
-            const btnIgnoreText = document.getElementById('btnIgnoreVersionText');
-            const gitTip = document.getElementById('updateGitTip');
+            document.getElementById('updateModalTitle').textContent = `发现新版本 ${release.latest_version}`;
+            document.getElementById('updateModalBadge').textContent = release.release_title || '';
+            const date = new Date(release.published_at || '');
+            document.getElementById('updateModalDate').textContent = Number.isNaN(date.getTime())
+                ? '' : `发布于 ${date.toLocaleDateString('zh-CN')}`;
+            document.getElementById('updateModalBody').textContent = release.release_body || '请在发布页面查看版本说明。';
+            const releasesUrl = window.__mathbankReleasesUrl;
+            document.getElementById('btnViewOnGithub').href = release.release_url?.startsWith(`${releasesUrl}/tag/`)
+                ? release.release_url : releasesUrl;
+            document.getElementById('btnIgnoreVersionText').textContent = `忽略此版本 (${release.latest_version})`;
 
-            const latestVer = releaseData.latest_version || releaseData.current_version || 'v2.0.1';
-            if (titleEl) titleEl.innerText = `发现新版本 ${latestVer}`;
-            if (badgeEl) badgeEl.innerText = releaseData.release_title || 'NEW RELEASE';
-            
-            if (dateEl) {
-                if (releaseData.published_at) {
-                    const d = new Date(releaseData.published_at);
-                    dateEl.innerText = `发布于 ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                } else {
-                    dateEl.innerText = '官方正式发布';
-                }
-            }
-
-            if (bodyEl) {
-                bodyEl.innerText = releaseData.release_body || '本版本包含多项性能与体验优化，推荐升级。';
-            }
-
-            if (btnGithub && releaseData.release_url) {
-                btnGithub.href = releaseData.release_url;
-            }
-
-            if (btnIgnoreText) {
-                btnIgnoreText.innerText = `忽略此版本 (${latestVer})`;
-            }
-
-            if (gitTip) {
-                if (releaseData.is_git_repo) {
-                    gitTip.classList.remove('hidden');
-                } else {
-                    gitTip.classList.add('hidden');
-                }
-            }
-
-            // Bind assets download URLs
-            const clientOS = getClientOS();
-            const btnMac = document.getElementById('btnDownloadMac');
-            const btnWin = document.getElementById('btnDownloadWin');
-            const macSize = document.getElementById('macDownloadSize');
-            const winSize = document.getElementById('winDownloadSize');
-
-            const macAsset = releaseData.assets && releaseData.assets.macOS;
-            const winAsset = releaseData.assets && releaseData.assets.Windows;
-
-            if (btnMac) {
-                if (macAsset && macAsset.url) {
-                    btnMac.href = macAsset.url;
-                    btnMac.classList.remove('opacity-50', 'pointer-events-none');
-                    if (macSize) macSize.innerText = `${macAsset.size_mb} MB • .zip 格式`;
-                } else {
-                    btnMac.href = releaseData.release_url || 'https://github.com/JudgePeach/math-question-bank/releases';
-                    if (macSize) macSize.innerText = '前往 Releases 下载';
-                }
-                if (clientOS === 'macOS') {
-                    btnMac.classList.add('ring-2', 'ring-brand-500', 'bg-brand-50/50');
-                } else {
-                    btnMac.classList.remove('ring-2', 'ring-brand-500', 'bg-brand-50/50');
-                }
-            }
-
-            if (btnWin) {
-                if (winAsset && winAsset.url) {
-                    btnWin.href = winAsset.url;
-                    btnWin.classList.remove('opacity-50', 'pointer-events-none');
-                    if (winSize) winSize.innerText = `${winAsset.size_mb} MB • .zip 格式`;
-                } else {
-                    btnWin.href = releaseData.release_url || 'https://github.com/JudgePeach/math-question-bank/releases';
-                    if (winSize) winSize.innerText = '前往 Releases 下载';
-                }
-                if (clientOS === 'Windows') {
-                    btnWin.classList.add('ring-2', 'ring-brand-500', 'bg-brand-50/50');
-                } else {
-                    btnWin.classList.remove('ring-2', 'ring-brand-500', 'bg-brand-50/50');
-                }
-            }
-
-            // Show modal
             modal.classList.remove('hidden');
             window.MathBankModal.open(modal, { onEscape: window.closeUpdateModal });
             setTimeout(() => {
                 modal.classList.remove('opacity-0');
-                const content = modal.querySelector('.glass-modal');
-                if (content) content.classList.remove('scale-95');
+                modal.querySelector('.glass-modal')?.classList.remove('scale-95');
             }, 10);
-        };
+        }
 
         window.closeUpdateModal = function() {
             const modal = document.getElementById('updateModal');
             if (!modal) return;
             window.MathBankModal.close(modal);
             modal.classList.add('opacity-0');
-            const content = modal.querySelector('.glass-modal');
-            if (content) content.classList.add('scale-95');
+            modal.querySelector('.glass-modal')?.classList.add('scale-95');
             setTimeout(() => {
-                modal.classList.add('hidden');
+                if (modal.classList.contains('opacity-0')) modal.classList.add('hidden');
             }, 300);
         };
 
-        // Ignore current version update
         window.ignoreCurrentVersionUpdate = function() {
-            if (latestReleaseCache && latestReleaseCache.latest_version) {
+            if (latestReleaseCache?.has_update) {
                 localStorage.setItem(IGNORED_UPDATE_KEY, latestReleaseCache.latest_version);
-                const badge = document.getElementById('updateBadge');
-                if (badge) badge.classList.add('hidden');
-                showToast(`已忽略版本 ${latestReleaseCache.latest_version} 的更新提醒。后续若有更高版本将再次通知您。`);
+                showToast(`已忽略版本 ${latestReleaseCache.latest_version} 的更新提醒。`);
             }
             closeUpdateModal();
             refreshAboutTabUpdateInfo();
         };
 
-        // Clear ignored version
         window.clearIgnoredVersion = function() {
             localStorage.removeItem(IGNORED_UPDATE_KEY);
-            const badge = document.getElementById('updateBadge');
-            if (badge && latestReleaseCache && latestReleaseCache.has_update) {
-                badge.classList.remove('hidden');
-            }
             showToast('已恢复版本更新提醒。');
             refreshAboutTabUpdateInfo();
         };
 
-        // Toggle ignore current version directly from Settings panel
         window.toggleIgnoreCurrentVersionFromSettings = function() {
-            if (!latestReleaseCache || !latestReleaseCache.latest_version) return;
-            const currentIgnored = localStorage.getItem(IGNORED_UPDATE_KEY);
-            const latestVer = latestReleaseCache.latest_version;
-            const badge = document.getElementById('updateBadge');
-
-            if (currentIgnored === latestVer) {
-                // Was ignored -> unignore
-                localStorage.removeItem(IGNORED_UPDATE_KEY);
-                if (badge && latestReleaseCache.has_update) {
-                    badge.classList.remove('hidden');
-                }
-                showToast(`已恢复版本 ${latestVer} 的更新提醒。`);
-            } else {
-                // Ignore it
-                localStorage.setItem(IGNORED_UPDATE_KEY, latestVer);
-                if (badge) {
-                    badge.classList.add('hidden');
-                }
-                showToast(`已忽略版本 ${latestVer} 的更新提醒。若后续发布更高版本将再次通知您。`);
+            if (!latestReleaseCache?.has_update) return;
+            const latestVersion = latestReleaseCache.latest_version;
+            if (localStorage.getItem(IGNORED_UPDATE_KEY) === latestVersion) {
+                clearIgnoredVersion();
+                return;
             }
+            localStorage.setItem(IGNORED_UPDATE_KEY, latestVersion);
+            showToast(`已忽略版本 ${latestVersion} 的更新提醒。`);
             refreshAboutTabUpdateInfo();
         };
 
-        // Refresh update info in About Tab
         window.refreshAboutTabUpdateInfo = function() {
-            const textEl = document.getElementById('aboutUpdateStatusText');
-            const badgeVer = document.getElementById('aboutCurrentVersionBadge');
+            const text = document.getElementById('aboutUpdateStatusText');
+            const version = document.getElementById('aboutCurrentVersionBadge');
             const ignoredRow = document.getElementById('ignoredVersionRow');
             const ignoredText = document.getElementById('ignoredVersionText');
-            const ignoredVer = localStorage.getItem(IGNORED_UPDATE_KEY);
-            const btnToggleIgnore = document.getElementById('btnToggleIgnoreVersion');
-            const iconToggleIgnore = document.getElementById('iconToggleIgnore');
-            const textToggleIgnore = document.getElementById('textToggleIgnore');
-
-            if (ignoredVer && ignoredRow && ignoredText) {
-                ignoredRow.classList.remove('hidden');
-                ignoredText.innerText = `您已忽略版本 ${ignoredVer} 的更新提醒。`;
-            } else if (ignoredRow) {
-                ignoredRow.classList.add('hidden');
+            const toggle = document.getElementById('btnToggleIgnoreVersion');
+            const toggleIcon = document.getElementById('iconToggleIgnore');
+            const toggleLabel = document.getElementById('textToggleIgnore');
+            const ignoredVersion = localStorage.getItem(IGNORED_UPDATE_KEY);
+            const release = latestReleaseCache;
+            const updateAvailable = Boolean(release?.has_update);
+            const ignored = updateAvailable && ignoredVersion === release.latest_version;
+            if (version && window.__mathbankVersion) version.textContent = `v${window.__mathbankVersion}`;
+            document.getElementById('updateBadge')?.classList.toggle('hidden', !updateAvailable || ignored);
+            ignoredRow?.classList.toggle('hidden', !ignoredVersion);
+            if (ignoredText && ignoredVersion) ignoredText.textContent = `您已忽略版本 ${ignoredVersion} 的更新提醒。`;
+            toggle?.classList.toggle('hidden', !updateAvailable);
+            document.getElementById('btnShowUpdateDetails')?.classList.toggle('hidden', !updateAvailable);
+            if (toggleLabel) toggleLabel.textContent = ignored ? '恢复提醒' : '忽略此版本';
+            if (toggleIcon) {
+                toggleIcon.classList.toggle('fa-bell', ignored);
+                toggleIcon.classList.toggle('fa-bell-slash', !ignored);
             }
-
-            if (latestReleaseCache) {
-                if (badgeVer) badgeVer.innerText = `v${latestReleaseCache.current_version.replace(/^v/i, '')}`;
-                if (textEl) {
-                    if (latestReleaseCache.has_update) {
-                        textEl.innerHTML = `<span class="text-brand-600 font-bold">发现新版本 ${MathBankSafe.escapeText(latestReleaseCache.latest_version)}</span>（当前为 v${MathBankSafe.escapeText(latestReleaseCache.current_version)}）`;
-                    } else {
-                        textEl.innerText = `当前已是最新版本 (v${latestReleaseCache.current_version}) • 运行环境正常`;
-                    }
-                }
-
-                // Update the quick ignore button on Settings card
-                if (latestReleaseCache.has_update && btnToggleIgnore) {
-                    btnToggleIgnore.classList.remove('hidden');
-                    if (ignoredVer === latestReleaseCache.latest_version) {
-                        if (iconToggleIgnore) iconToggleIgnore.className = 'fa-solid fa-bell text-[11px] text-amber-500';
-                        if (textToggleIgnore) textToggleIgnore.innerText = '恢复提醒';
-                        btnToggleIgnore.title = '恢复该版本的更新提醒与呼吸徽章';
-                    } else {
-                        if (iconToggleIgnore) iconToggleIgnore.className = 'fa-solid fa-bell-slash text-[11px] text-slate-400';
-                        if (textToggleIgnore) textToggleIgnore.innerText = '忽略此版本';
-                        btnToggleIgnore.title = '忽略当前版本的更新提醒';
-                    }
-                } else if (btnToggleIgnore) {
-                    btnToggleIgnore.classList.add('hidden');
-                }
-            }
+            if (!text) return;
+            if (checkingUpdate) text.textContent = '正在检查 GitHub Releases…';
+            else if (updateCheckError) text.textContent = updateCheckError;
+            else if (updateAvailable) text.textContent = `发现新版本 ${release.latest_version}`;
+            else if (release) text.textContent = release.message || '未发现比当前版本更新的正式发布。';
         };
 
-        // Check update manually
-        window.checkAppUpdateManually = async function(isUserTriggered = false) {
-            const spinIcon = document.getElementById('checkUpdateSpinIcon');
-            const textEl = document.getElementById('aboutUpdateStatusText');
-            if (spinIcon) spinIcon.classList.add('fa-spin');
-            if (textEl) textEl.innerText = '正在连接 GitHub 检测最新版本...';
-
+        window.checkAppUpdateManually = async function() {
+            if (checkingUpdate) return;
+            checkingUpdate = true;
+            updateCheckError = '';
+            const spinner = document.getElementById('checkUpdateSpinIcon');
+            spinner?.classList.add('fa-spin');
+            refreshAboutTabUpdateInfo();
             try {
-                const res = await fetch('/api/version/check-update');
-                const data = await res.json();
-                latestReleaseCache = data;
-                localStorage.setItem(LAST_CHECK_TIME_KEY, Date.now().toString());
-
-                if (spinIcon) spinIcon.classList.remove('fa-spin');
+                const response = await fetch('/api/version/check-update');
+                const release = await response.json();
+                if (!response.ok || release.status !== 'success') {
+                    throw new Error(release.message || '检查更新失败，请稍后重试。');
+                }
+                latestReleaseCache = release;
+                if (release.has_update) openUpdateModal(release);
+                else showToast(release.message || '未发现比当前版本更新的正式发布。');
+            } catch (error) {
+                updateCheckError = error.message || '检查更新失败，请稍后重试。';
+                showToast(updateCheckError, 'warning');
+            } finally {
+                checkingUpdate = false;
+                spinner?.classList.remove('fa-spin');
                 refreshAboutTabUpdateInfo();
-
-                if (data.status === 'success') {
-                    const ignoredVer = localStorage.getItem(IGNORED_UPDATE_KEY);
-                    const badge = document.getElementById('updateBadge');
-
-                    if (data.has_update) {
-                        if (badge && (!ignoredVer || ignoredVer !== data.latest_version)) {
-                            badge.classList.remove('hidden');
-                        }
-                        if (isUserTriggered) {
-                            openUpdateModal(data);
-                        } else if (!ignoredVer || ignoredVer !== data.latest_version) {
-                            showToast(`🎉 发现新版本 ${data.latest_version}，可前往设置查看更新内容。`, 'info');
-                        }
-                    } else {
-                        if (badge) badge.classList.add('hidden');
-                        if (isUserTriggered) {
-                            showToast(`✨ 当前已是最新版本 (v${data.current_version})！`, 'success');
-                        }
-                    }
-                } else if (isUserTriggered) {
-                    showToast(data.message || '检查更新失败，请稍后重试', 'warning');
-                }
-            } catch (err) {
-                if (spinIcon) spinIcon.classList.remove('fa-spin');
-                if (textEl) textEl.innerText = '检查更新连接超时，请检查网络';
-                if (isUserTriggered) {
-                    showToast('连接 GitHub 检查更新失败: ' + err.message, 'warning');
-                }
             }
         };
 
-        // Developer / user demo preview
-        window.previewUpdateModalDemo = function() {
-            if (latestReleaseCache) {
-                openUpdateModal(latestReleaseCache);
-            } else {
-                fetch('/api/version/check-update')
-                    .then(r => r.json())
-                    .then(data => {
-                        latestReleaseCache = data;
-                        openUpdateModal(data);
-                    })
-                    .catch(err => {
-                        // Fallback demo data
-                        const demoData = {
-                            current_version: "2.0.1",
-                            latest_version: "v2.0.1",
-                            release_title: "v2.0.1 正式发布",
-                            release_body: "1. 新增 Word (.docx) 试卷 OMML 公式与插图 0 损直提智能拆解。\n2. 全新升级 KaTeX 填空题 \\fillin 宏与数学比较符号防撕裂转义自愈。\n3. 优化拖放区域 UI 与拆分进度动画盒模型。\n4. 内置版本自动检测、忽略更新与便携包一键直链更新体系。",
-                            release_url: "https://github.com/JudgePeach/math-question-bank/releases",
-                            published_at: new Date().toISOString(),
-                            is_git_repo: true,
-                            assets: {
-                                macOS: { name: "MathBank-macOS.zip", size_mb: 11.7, downloads: 40, url: "https://github.com/JudgePeach/math-question-bank/releases" },
-                                Windows: { name: "MathBank-Windows-x64.zip", size_mb: 51.2, downloads: 171, url: "https://github.com/JudgePeach/math-question-bank/releases" }
-                            }
-                        };
-                        openUpdateModal(demoData);
-                    });
-            }
-        };
-
-        // Silent background check on app startup
-        window.silentCheckAppUpdateOnStart = function() {
-            setTimeout(() => {
-                checkAppUpdateManually(false);
-            }, 1000);
+        window.showUpdateDetails = function() {
+            if (latestReleaseCache?.has_update) openUpdateModal(latestReleaseCache);
         };
 
 
@@ -3414,12 +3238,13 @@
             loadCategories();
         }, { once: true });
 
-        // Initialize theme and check update on DOMContentLoaded
         document.addEventListener('DOMContentLoaded', () => {
             initTheme();
-            if (window.silentCheckAppUpdateOnStart) {
-                window.silentCheckAppUpdateOnStart();
-            }
+            const projectLink = document.getElementById('aboutGithubRepoLink');
+            const releasesLink = document.getElementById('aboutReleasesLink');
+            if (projectLink && window.__mathbankRepositoryUrl) projectLink.href = window.__mathbankRepositoryUrl;
+            if (releasesLink && window.__mathbankReleasesUrl) releasesLink.href = window.__mathbankReleasesUrl;
+            refreshAboutTabUpdateInfo();
         });
 
         /**
