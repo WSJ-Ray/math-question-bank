@@ -1,5 +1,6 @@
 use crate::bridge::{Bridge, Request, Response};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use mathbank_api::native_runtime::{is_project_link, UPDATE_CHECK_PATH};
 use std::{
     fs,
     io::Write,
@@ -81,6 +82,25 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
     } else {
         Err("无效窗口".into())
     }
+}
+
+fn open_project_link(url: &tauri::Url) {
+    if !is_project_link(url.as_str()) {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    let Some(opener) = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|path| path.join("explorer.exe"))
+    else {
+        return;
+    };
+    #[cfg(target_os = "macos")]
+    let opener = "/usr/bin/open";
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let opener = "xdg-open";
+    let _ = std::process::Command::new(opener).arg(url.as_str()).spawn();
 }
 
 #[tauri::command]
@@ -266,7 +286,7 @@ fn resource(
     }
     *res.status_mut() = tauri::http::StatusCode::NOT_FOUND;
     *res.body_mut() = std::borrow::Cow::Borrowed(b"");
-    if req.method() != "GET" {
+    if req.method() != "GET" || path == UPDATE_CHECK_PATH {
         return;
     }
     let request = Request {
@@ -390,7 +410,10 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
                     .data_directory(profile.clone())
                     .disable_drag_drop_handler()
                     .on_navigation(local)
-                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                    .on_new_window(|url, _| {
+                        open_project_link(&url);
+                        tauri::webview::NewWindowResponse::Deny
+                    })
                     .on_web_resource_request(move |req, res| resource(&resources, req, res))
                     .initialization_script(init);
             let builder = if let Some(script) = probe {

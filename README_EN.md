@@ -56,6 +56,8 @@ For a local installer, use a clean checkout with the offline dependencies prepar
 
 ## Everyday work
 
+Use **Settings → About → Check for updates** to check [WSJ-Ray’s GitHub Releases](https://github.com/WSJ-Ray/math-question-bank/releases) for a stable version. Open the release page to read the notes and choose the package for your platform. The check reads release metadata, and installation is manual.
+
 Fresh settings default to Ocean Blue; existing color and light/dark preferences stay in place. The home entry opens the question bank without clearing existing filters.
 Question-bank and exam selection searches match all words across fields. Use `#number` to look up the exact displayed question number.
 The [legacy upstream home](docs/images/screenshot1.png) and [question bank](docs/images/screenshot2.png) show sample questions. They illustrate the design, not a build or platform acceptance result for this branch.

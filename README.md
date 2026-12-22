@@ -56,6 +56,8 @@ node native/packaging/candidate.mjs verify "<构建输出的独立候选目录>"
 
 ## 日常工作
 
+在**设置 → 关于 → 立即检查更新**查询 [WSJ-Ray 的 GitHub Releases](https://github.com/WSJ-Ray/math-question-bank/releases) 上的正式版本。发现更新后，可打开发布页查看说明并选择对应平台的安装包。检查更新只读取发布信息，安装由你手动完成。
+
 首次使用默认为「深海蓝」，已有的主题与明暗偏好会保留。首页入口可进入题库并保留已有筛选。
 题库和组卷支持跨字段多词搜索；输入的每个词均须匹配，`#题号` 则严格按显示题号定位。
 [上游旧版工作台](docs/images/screenshot1.png)与[题库界面](docs/images/screenshot2.png)使用示例题目，仅供外观参考，不是此分支构建或平台验收截图。

@@ -9,8 +9,13 @@ use std::sync::{
 };
 use uuid::Uuid;
 
+#[path = "native_updates.rs"]
+mod updates;
+pub use updates::is_project_link;
+
 pub const VERSION: &str = "3.1.1"; // Same visible version as the source transition tool.
-pub const REPO: &str = "JudgePeach/math-question-bank";
+pub const REPO: &str = "WSJ-Ray/math-question-bank";
+pub const UPDATE_CHECK_PATH: &str = "/api/version/check-update";
 pub const BODY_LIMIT: usize = 64 * 1024 * 1024;
 const IN_FLIGHT: usize = 32;
 pub const PAPER_CSS: &str = ".a4-paper-sheet{--paper-title-size:24.0000px;--paper-title-leading:32.0000px;--paper-subject-size:18.6667px;--paper-subject-leading:25.3333px;--paper-subtitle-size:14.0000px;--paper-subtitle-leading:21.3333px;--paper-section-size:14.6667px;--paper-section-leading:21.3333px;--paper-body-size:14.0000px;--paper-body-leading:28.3920px}";
@@ -65,7 +70,6 @@ static SOURCE_ONLY: &[&str] = &[
     "/api/tasks",
     "/api/document-projects",
     "/api/paper/ai-select",
-    "/api/version/check-update",
 ];
 
 struct Active<'a>(&'a AtomicUsize);
@@ -118,6 +122,9 @@ impl Runtime {
             "__mathbankDesktop":desktop,
             "__mathbankWriter":"rust",
             "__mathbankNativeOnly":true,
+            "__mathbankVersion":VERSION,
+            "__mathbankRepositoryUrl":updates::repository_url(),
+            "__mathbankReleasesUrl":updates::releases_url(),
             "__serverInstanceId":self.server_instance_id(),
             "__qaEnabled":self.library.policy_snapshot().qa_enabled,
             "__pdfCloudOnly":true,
@@ -238,6 +245,7 @@ impl Runtime {
                 json_reply(if health["ready"] == true { 200 } else { 503 }, health)
             }
             ("GET" | "HEAD", "/api/version") => json_reply(200, self.version()),
+            ("GET", UPDATE_CHECK_PATH) => updates::check(),
             ("GET", "/api/desktop/busy") => json_reply(200, json!({"busy":self.busy()})),
             ("GET", "/api/storage/status") => {
                 json_reply(200, self.library.external_storage_status())
