@@ -3,6 +3,7 @@
 [中文](README.md) | [English](README_EN.md)
 
 MathBank 面向中学数学教师。可以在本机收录、校对、分类和检索题目，选题排版，并导出试卷与答题卡。题干、原答案、教师评析、教材位置、来源及配图可以独立保留。
+**注意！！！** 本仓库的版本为Rust重构版本，相较于原作者仓库，体积更小，速度更快，但**处于测试阶段**，可能有不稳定性，欢迎提交issues
 
 **当前 `main` 使用 Rust / Tauri 桌面，不提供 Python 启动入口，也不自动接管或迁移旧题库。** 当前构建是隔离候选，不等于签名发行、全平台验收或对历史工作流的全面替换。旧版资料和复验入口见[历史说明](#历史-python-资料)。
 
@@ -99,7 +100,3 @@ git worktree add --detach ../mathbank-python-history 9ffe3ee54430db0b7055ddc6a61
 仅在那个目录阅读旧 README 及执行旧命令。不要把 Python、锁文件、启动脚本或旧测试复制回现在的 `main`。部分报告另标明 P0 或其他比较器提交，用于辨认当时的证据，不代表当前程序依赖 Python。详见[当前和历史验收入口](native/validation/README.md)。
 
 [GNU AGPLv3 许可证](LICENSE)。
-
-## QQ 用户交流群
-
-群号：`1107557945`。可查看[交流群二维码](docs/images/qq-user-group.jpg)。
