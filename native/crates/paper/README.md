@@ -15,3 +15,9 @@
 - Word 的默认模式为可编辑公式。只有客户端明确传 formula_mode: "raster" 时才使用不含 Pandoc 的内置 OOXML 兼容路径，正文和表格可编辑、公式用经 XeLaTeX 与 pdftocairo 生成的图片。纯文本及普通图片不需要这些工具。缺失可选组件或出现不兼容语法时明确失败；未自动降级或转交 Python。
 - 旧的 /api/render_tikz 仅兼容明确的静态坐标路径，并用原生图像上传验证保存 PNG。题文语境、标签复核/自动调整、任意绘图宏不在此范围。
 - 执行 cargo build --locked --manifest-path native/Cargo.toml -p mathbank-api --example p10_paper_contract 后，运行 python -B -m native.validation.p10_paper_contract native/target/debug/examples/p10_paper_contract.exe。从冻结提交的合成源码副本进行差分；不用任何真实数据库或模型。验证无 Pandoc 兼容时传 --raster --component-path 并仅提供 TeX Live、pdftocairo 及系统目录（Windows 需要 System32，不含 Pandoc/Python/Node）。Python 只是验证工具，不是运行组件。
+
+## V4 成品预览与 Word 兼容
+
+- 自动成品预览默认关闭。开启后仅在组卷工作区且页面可见时排队编译，成品变化会作废旧结果。关闭仅停止排队，不能立刻结束正在运行的本机编译。
+- 「Word 导出」仍要求可编辑公式。「Word 兼容导出」需单独确认，仅本次使用内置 DOCX 路径。正文可编辑，有公式时以图片导出，并需要本机 XeLaTeX 与 pdftocairo；不自动切换或安装。
+- `node native/validation/v4_paper_component_smoke.mjs` 可选，用固定合成题、临时目录和正式编译参数检查本机组件，不访问实际题库。XeLaTeX 仅能显示版本不代表已具备格式、中文字体和宏包；Pandoc 若使用外置默认资源，可能在沙箱中找不到 DOCX 数据。可用 [Pandoc 官方文档推荐的内嵌资源构建](https://pandoc.org/MANUAL.html#option--sandbox)，不要关闭沙箱。

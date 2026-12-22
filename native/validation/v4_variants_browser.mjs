@@ -18,27 +18,42 @@ try {
   const seed={id:1,seq_num:1,content:'原题',selection_revision:'seed',question_type:'detailed_answer'};
   const candidate={id:2,seq_num:2,content:'变式',selection_revision:'initial',question_type:'detailed_answer',
     variant_match:{reasons:[{kind:'method',label:'错位相减',seed:{field:'answer_markdown',quote:'用错位相减。'},candidate:{field:'answer_markdown',quote:'先错位相减再整理。'}}]}};
-  let calls=0;window.fetch=async (url,opts)=>{
-    if(url!=='/api/paper/variants')throw Error('Unexpected HTTP call');
-    const request=JSON.parse(opts.body);if(request.ai_review||request.question_id!==1)throw Error('wrong request');
-    ++calls;return {ok:true,json:async()=>({status:'success',seed,data:[structuredClone(candidate)]})};
+  const other={...candidate,id:3,seq_num:3,content:'另一变式',selection_revision:'other',
+    variant_match:{reasons:[{kind:'linked',label:'库内已关联'}]}};
+  let calls=0,scans=0,checks=0;window.fetch=async (url,opts)=>{
+    const request=JSON.parse(opts.body);++calls;
+    if(url==='/api/paper/variants'){
+      ++scans;
+      if(request.ai_review||request.question_id!==1)throw Error('wrong search request');
+      if(scans===1&&(request.sub_knowledge?.[0]!=='一个小节'||request.sub_knowledge_mode!=='all'))throw Error('missing subcategory scope');
+      return {ok:true,json:async()=>({status:'success',seed,data:[structuredClone(candidate),structuredClone(other)]})};
+    }
+    if(url!=='/api/paper/check-selection')throw Error('Unexpected HTTP call');
+    ++checks;const ids=request.items.map(x=>x.id);
+    if(request.expected_version_code!=='A'||JSON.stringify(ids)!=='[1,2]')throw Error('wrong checked batch');
+    const ok=request.items[0].revision===seed.selection_revision&&request.items[1].revision===candidate.selection_revision;
+    return {ok,json:async()=>ok?({status:'success',checked_ids:[2,1]}):({status:'error',detail:'题目已变化'})};
   };
   const tick=()=>new Promise(r=>setTimeout(r,12));
   const expect=(condition,msg)=>{if(!condition)throw Error(msg)};
   const until=async pred=>{for(let i=0;i<120&&!pred();++i)await tick();};
   window.addEventListener('load',async()=>{try{
+    PaperStore.filters.sub_knowledge=['一个小节'];PaperStore.filters.sub_knowledge_mode='all';
     const launch=async()=>{await until(()=>!document.querySelector('#paperVariants'));document.querySelector('#open').click();await until(()=>document.querySelector('#paperVariants input'));const d=document.querySelector('#paperVariants');expect(d?.open,'no dialog, calls='+calls+' workspace='+PaperStore.activeWorkspace+' '+fixtureErrors.join(' / '));return d};
     const pick=d=>{d.querySelector('input').click();};
     const choose=d=>d.querySelector('footer button:last-child').click();
     let d=await launch();expect(d.textContent.includes('先错位相减再整理。'),'missing paired quote');
     expect(PaperStore.cart.length===0,'lookup changed cart');
-    pick(d);d.querySelector('footer button:nth-child(2)').click();await tick();expect(!PaperStore.cart.length,'cancel changed cart');
+    pick(d);
+    d.querySelector('[aria-label="按变式依据筛选"] button:last-child').click();
+    expect(d.querySelector('article[hidden] input:checked')&&d.textContent.includes('其他分类里已勾选的 1 道题'),'hidden selected question not disclosed');
+    d.querySelector('footer button:nth-child(2)').click();await tick();expect(!PaperStore.cart.length,'cancel changed cart');
     d=await launch();pick(d);candidate.selection_revision='edited';choose(d);await tick();
     expect(d.open&&d.textContent.includes('已变化')&&!PaperStore.cart.length,'stale version accepted');
     d.close();await tick();d=await launch();pick(d);choose(d);await tick();
     expect(!d.open&&PaperStore.cart.length===1&&PaperStore.cart[0].id===2,'confirmed question was not adopted');
-    expect(calls===5,'unexpected requests '+calls);
-    document.querySelector('#result').textContent='PASS: preview / cancel / stale rejection / confirmed adoption';
+    expect(calls===5&&scans===3&&checks===2,'unexpected requests '+[calls,scans,checks]);
+    document.querySelector('#result').textContent='PASS: preview / scoped filters / hidden selections / cancel / stale rejection / batch-verified adoption';
   }catch(e){document.querySelector('#result').textContent='FAIL: '+e.message;}});
   </script></body>`;
   const file=join(dir,'smoke.html');writeFileSync(file,html);

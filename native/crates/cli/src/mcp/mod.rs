@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(frames[0]["error"]["code"], -32700);
         assert_eq!(frames[1]["error"]["code"], -32600);
         assert_eq!(frames[2]["result"]["protocolVersion"], "2025-11-25");
-        assert_eq!(frames[3]["result"]["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(frames[3]["result"]["tools"].as_array().unwrap().len(), 13);
         assert_eq!(frames[4]["result"]["prompts"].as_array().unwrap().len(), 5);
         assert!(frames[5]["result"]["messages"][0]["content"]["text"]
             .as_str()

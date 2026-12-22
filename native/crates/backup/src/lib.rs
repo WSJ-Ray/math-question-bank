@@ -3,6 +3,7 @@ use mathbank_core::paths::Project;
 use serde_json::Value;
 use std::io;
 use std::path::PathBuf;
+pub mod automatic;
 pub mod automatic_policy;
 pub mod credits;
 pub mod derived;

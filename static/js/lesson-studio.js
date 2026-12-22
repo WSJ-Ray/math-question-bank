@@ -6,6 +6,8 @@
     const shell = dialog.querySelector('.lesson-shell');
     const reading = get('Reading');
     const solution = get('Solution');
+    const stem = get('Stem');
+    const retry = get('Retry');
     const sheets = ['InkSheet', 'AnswerInk'].map(name => {
         const layer = get(name);
         const [defs, content, cursor] = layer.children;
@@ -329,7 +331,15 @@
     async function load(index) {
         const run = lesson;
         const entry = run?.entries[index];
-        if (!entry) return;
+        if (!entry || !dialog.open) return;
+        const focused = document.activeElement;
+        const wasInQuestionList = get('QuestionList').contains(focused);
+        const focusWillBeHidden = focused === retry || focused === get('Reveal')
+            || solution.contains(focused) || inkOptions.some(({panel}) => panel.contains(focused));
+        const focusWillBeDisabled = (focused === get('Prev') && index === 0)
+            || (focused === get('Next') && index === run.entries.length - 1);
+        // Never drop keyboard focus when this navigation control disappears.
+        if (focusWillBeHidden || focusWillBeDisabled) reading.focus({preventScroll: true});
         pending?.abort();
         const controller = pending = new AbortController();
         run.index = index;
@@ -338,14 +348,17 @@
         renderInk();
         reading.scrollTop = 0;
         get('Question').textContent = entry.number ? `第 ${entry.number} 题` : '正在读题…';
-        get('Stem').replaceChildren();
+        stem.setAttribute('aria-busy', 'true');
+        stem.replaceChildren();
+        get('Announcement').textContent = '';
         get('Meta').textContent = entry.type || '';
         get('Status').textContent = '正在读题…';
-        get('Retry').hidden = true;
+        retry.hidden = true;
         const current = get('QuestionList').querySelector('[aria-current]');
         current?.removeAttribute('aria-current');
         const button = get('QuestionList').children[index]?.firstElementChild;
         button?.setAttribute('aria-current', 'true');
+        if (wasInQuestionList) button?.focus({preventScroll: true});
         button?.scrollIntoView({block: 'nearest', inline: 'nearest'});
         update();
         try {
@@ -354,18 +367,24 @@
             const item = await response.json();
             if (pending !== controller || lesson !== run || !dialog.open) return;
             if (item.id !== entry.id) throw new Error('读取的题目与讲题顺序不符。');
-            window.renderReadOnlyQuestionStem(get('Stem'), paperStemItem(item, entry));
+            window.renderReadOnlyQuestionStem(stem, paperStemItem(item, entry));
             const number = entry.number ?? item.seq_num;
             get('Question').textContent = number ? `第 ${number} 题` : '题目';
             get('Meta').textContent = entry.type || getTypeText(item.question_type) || '';
             get('Status').textContent = '';
             run.item = item;
+            get('Announcement').textContent = get('Question').textContent + '已就绪';
         } catch (error) {
             if (controller.signal.aborted || pending !== controller) return;
+            stem.replaceChildren();
             get('Status').textContent = error.message;
-            get('Retry').hidden = false;
+            retry.hidden = false;
         } finally {
-            if (pending === controller) { pending = null; update(); }
+            if (pending === controller) {
+                pending = null;
+                stem.setAttribute('aria-busy', 'false');
+                update();
+            }
         }
     }
 
@@ -415,9 +434,14 @@
         renderInk();
         dialog.close();
         setAnswerVisible(false);
-        get('Stem').replaceChildren();
+        stem.replaceChildren();
+        stem.setAttribute('aria-busy', 'false');
+        get('Status').textContent = '';
+        get('Announcement').textContent = '';
         get('QuestionList').replaceChildren();
-        if (run?.opener?.isConnected) run.opener.focus({preventScroll: true});
+        const fallback = document.getElementById({bank:'appNavBank', paper:'appNavPaper', records:'appNavRecords'}[run.origin]);
+        const focus = run.opener?.isConnected && !run.opener.disabled ? run.opener : fallback;
+        focus?.focus({preventScroll: true});
     }
 
     function reveal() {
@@ -441,9 +465,9 @@
         if (!Number.isSafeInteger(id) || id <= 0 || window.EditorState.mode !== 'question') return;
         start([{id}], 'bank', '题库单题', event.currentTarget);
     });
-    get('Prev').addEventListener('click', () => load(lesson.index - 1));
-    get('Next').addEventListener('click', () => load(lesson.index + 1));
-    get('Retry').addEventListener('click', () => load(lesson.index));
+    get('Prev').addEventListener('click', () => { if (lesson) load(lesson.index - 1); });
+    get('Next').addEventListener('click', () => { if (lesson) load(lesson.index + 1); });
+    retry.addEventListener('click', () => { if (lesson) load(lesson.index); });
     get('Reveal').addEventListener('click', reveal);
     get('Close').addEventListener('click', exit);
     dialog.addEventListener('cancel', event => {
@@ -456,7 +480,7 @@
         }
     });
     dialog.addEventListener('keydown', event => {
-        if (lesson?.origin === 'bank' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+        if (!lesson || lesson.origin === 'bank' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
         if (event.target.closest('.lesson-ink-options,input,textarea,select,[contenteditable=true]') || window.getSelection()?.toString()) return;
         event.preventDefault();

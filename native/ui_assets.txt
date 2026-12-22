@@ -28,6 +28,7 @@ text/javascript; charset=utf-8	js/ocr.js
 text/javascript; charset=utf-8	js/paper-live-preview.js
 text/javascript; charset=utf-8	js/paper.js
 text/javascript; charset=utf-8	js/lesson-studio.js
+text/javascript; charset=utf-8	js/mcp-cart.js
 text/javascript; charset=utf-8	js/qa-data.js
 text/javascript; charset=utf-8	js/qa.js
 text/javascript; charset=utf-8	js/storage-status.js

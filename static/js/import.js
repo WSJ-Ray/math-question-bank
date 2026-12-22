@@ -9112,7 +9112,7 @@
                 document.getElementById('texFileName').textContent = job.name;
                 document.getElementById('importPaperTitle').value = job.title;
                 document.getElementById('documentQueuePanel').open = true;
-                updateImportSourceView(job.kind);
+                updateImportSourceView(job.kind === 'tex_project' ? 'tex' : job.kind);
                 const questions = JSON.parse(JSON.stringify(job.questions));
                 session.begin({documentType: job.kind, taskId: job.taskId, clientRequestId: job.id,
                     nativeQueue: window.__mathbankNativeOnly === true,

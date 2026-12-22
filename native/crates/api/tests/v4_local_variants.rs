@@ -79,3 +79,57 @@ fn local_variants_are_scoped_explainable_and_read_only() {
     );
     assert_eq!(call(json!({"question_id":9999999})).unwrap_err().0, 404);
 }
+
+#[test]
+fn variant_adoption_rechecks_all_rows_without_repeating_recommendation() {
+    let (_tmp, s) = setup();
+    let seed = add(&s, "合成题甲。", "先用错位相减，再展开。", "");
+    let targeted = add(&s, "合成题乙。", "可用错位相减。", "");
+    let route = "/api/paper/check-selection";
+    let hits = s
+        .request(
+            "POST",
+            "/api/paper/variants",
+            &json!({"question_id":seed}),
+            None,
+        )
+        .unwrap();
+    assert_eq!(hits["data"][0]["id"], targeted);
+    let body = json!({"expected_version_code":"A","items":[
+        {"id":seed,"revision":hits["seed"]["selection_revision"]},
+        {"id":targeted,"revision":hits["data"][0]["selection_revision"]}
+    ]});
+    let check = |v: &Value| s.request("POST", route, v, None);
+    assert!(handles("POST", route));
+    assert_eq!(
+        check(&body).unwrap()["checked_ids"],
+        json!([seed, targeted])
+    );
+    for malformed in [
+        json!({"items":[]}),
+        json!({"items":[body["items"][0], body["items"][0]]}),
+        json!({"items":[{"id":targeted,"revision":"X".repeat(64)}]}),
+        json!({"items":[{"id":targeted,"revision":body["items"][1]["revision"],"image_hashes":[]}]}),
+    ] {
+        assert_eq!(check(&malformed).unwrap_err().0, 400);
+    }
+    let mut wrong_book = body.clone();
+    wrong_book["expected_version_code"] = "B".into();
+    assert_eq!(check(&wrong_book).unwrap_err().0, 409);
+    let target_path = format!("/api/questions/{targeted}");
+    s.request(
+        "PUT",
+        &target_path,
+        &json!({"content":"合成题乙。","answer_markdown":"先错位相减，再检查。","question_type":"detailed_answer","difficulty":"normal","expected_version_code":"A"}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(check(&body).unwrap_err().0, 409);
+    let mut missing = body.clone();
+    missing["items"][1]["id"] = 12345678.into();
+    assert_eq!(check(&missing).unwrap_err().0, 409);
+    assert_eq!(
+        s.request("GET", &target_path, &Value::Null, None).unwrap()["usage_count"],
+        0
+    );
+}

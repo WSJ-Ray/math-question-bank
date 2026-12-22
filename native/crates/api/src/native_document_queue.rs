@@ -62,6 +62,8 @@ enum Kind {
     Pdf,
     Tex,
     Markdown,
+    #[serde(rename = "tex_project")]
+    TexProject,
 }
 impl Kind {
     fn extension(self) -> &'static str {
@@ -70,6 +72,7 @@ impl Kind {
             Self::Pdf => "pdf",
             Self::Tex => "tex",
             Self::Markdown => "md",
+            Self::TexProject => "zip",
         }
     }
 }
@@ -255,7 +258,7 @@ fn receive(library: &Library, id: Uuid, form: Form) -> Result<Value> {
     {
         return Err(error(
             422,
-            "须上传一份 Word、PDF、LaTeX 或 Markdown；本地队列不接受模型选项。",
+            "须上传一份 Word、PDF、TeX 单文件/ZIP 工程或 Markdown；本地队列不接受模型选项。",
         ));
     }
     let (key, filename, bytes) = form.files.into_iter().next().ok_or_else(invalid)?;
@@ -271,7 +274,13 @@ fn receive(library: &Library, id: Uuid, form: Form) -> Result<Value> {
         Some("pdf") => Kind::Pdf,
         Some("tex") => Kind::Tex,
         Some("md") => Kind::Markdown,
-        _ => return Err(error(422, "本地队列支持 .docx、.pdf、.tex 和 .md。")),
+        Some("zip") => Kind::TexProject,
+        _ => {
+            return Err(error(
+                422,
+                "本地队列支持 .docx、.pdf、.tex、.md 和 LaTeX 工程 ZIP。",
+            ));
+        }
     };
     if !name_matches(&filename, kind) {
         return Err(invalid());
@@ -413,7 +422,7 @@ fn run(library: &Library, dir: &Path, receipt: &Receipt) -> Result<Value> {
     drop(guard);
     let _active = Active(library, id);
     let processor = match receipt.kind {
-        Kind::Tex | Kind::Markdown => queue_text(library, receipt, &bytes),
+        Kind::Tex | Kind::Markdown | Kind::TexProject => queue_text(library, receipt, &bytes),
         Kind::Docx => p8::queue_word(library, &bytes, &receipt.title, &receipt.id),
         Kind::Pdf => super::super::native_queue_pdf::process(
             library,
@@ -458,23 +467,37 @@ fn run(library: &Library, dir: &Path, receipt: &Receipt) -> Result<Value> {
 /// paths, sends documents to a provider, or writes question records.
 fn queue_text(library: &Library, receipt: &Receipt, bytes: &[u8]) -> Result<Value> {
     use mathbank_document::imports::{self, Format};
-    let format = match receipt.kind {
-        Kind::Tex => Format::Tex,
-        Kind::Markdown => Format::Markdown,
+    let limit = library.policy.text_source_bytes as usize;
+    let (mut draft, encoding) = match receipt.kind {
+        Kind::TexProject => (
+            imports::draft_tex_archive(bytes, &receipt.title, limit).map_err(|m| error(422, &m))?,
+            json!(null),
+        ),
+        Kind::Tex | Kind::Markdown => {
+            let format = if receipt.kind == Kind::Tex {
+                Format::Tex
+            } else {
+                Format::Markdown
+            };
+            let preflight = imports::preflight(format, bytes, limit).map_err(|m| error(422, &m))?;
+            let source = preflight["source"].as_str().ok_or_else(failed)?;
+            (
+                imports::draft(format, source, &receipt.title, &Default::default(), limit)
+                    .map_err(|m| error(422, &m))?,
+                preflight["diagnostics"]["encoding"].clone(),
+            )
+        }
         _ => return Err(invalid()),
     };
-    let limit = library.policy.text_source_bytes as usize;
-    let preflight = imports::preflight(format, bytes, limit).map_err(|m| error(422, &m))?;
-    let source = preflight["source"].as_str().ok_or_else(failed)?;
-    let mut draft = imports::draft(format, source, &receipt.title, &Default::default(), limit)
-        .map_err(|m| error(422, &m))?;
     let questions = draft["questions"].take();
     if questions.as_array().is_none_or(Vec::is_empty) {
         return Err(error(422, "未能从原件中分出可可靠核对的题目。"));
     }
     let mut diagnostics = draft["tex_diagnostics"].take();
     diagnostics["source_sha256"] = json!(receipt.sha256);
-    diagnostics["encoding"] = preflight["diagnostics"]["encoding"].clone();
+    if !encoding.is_null() {
+        diagnostics["encoding"] = encoding;
+    }
     diagnostics["model_requests"] = json!(0);
     Ok(
         json!({"status":"completed","data":questions,"diagnostics":diagnostics,
@@ -536,6 +559,7 @@ pub(super) fn respond(library: &Library, method: &str, path: &str, form: Form) -
                     }
                     Kind::Pdf => "application/pdf",
                     Kind::Tex | Kind::Markdown => "text/plain",
+                    Kind::TexProject => "application/zip",
                 },
                 headers: vec![
                     ("cache-control".into(), "private, no-store".into()),
@@ -787,6 +811,47 @@ mod tests {
                 .unwrap()["total_count"],
             0
         );
+    }
+
+    #[test]
+    fn queued_project_retains_accepted_zip_and_lists_expanded_evidence() {
+        use std::io::{Cursor, Write};
+        use zip::{write::SimpleFileOptions, ZipWriter};
+
+        let (_temp, _, library) = trial();
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("卷/main.tex", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"\\begin{document}\n\\input{part}\n\\end{document}\n")
+            .unwrap();
+        zip.start_file("卷/part.tex", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(r"\question 计算 $1+1$。".as_bytes()).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        let id = Uuid::new_v4();
+        let mut upload = form(&bytes, "原件保留");
+        upload.files[0].1 = "卷.ZIP".into();
+        receive(&library, id, upload).unwrap();
+        let path = format!("{PREFIX}{id}");
+        assert_eq!(
+            library
+                .dispatch("POST", &format!("{path}/run"), "", vec![], None)
+                .status,
+            200
+        );
+        let result = get(&library, id);
+        assert_eq!(result["status"], "completed", "{result}");
+        assert_eq!(result["document_type"], "tex_project");
+        assert_eq!(result["data"][0]["content"], r"计算 $1+1$。");
+        assert_eq!(
+            result["diagnostics"]["tex_project"]["files"],
+            json!(["卷/main.tex", "卷/part.tex"])
+        );
+        assert_eq!(result["saved_cards"], json!({}));
+        let source = library.dispatch("GET", &format!("{path}/source"), "", vec![], None);
+        assert_eq!(source.status, 200);
+        assert_eq!(source.content_type, "application/zip");
+        assert_eq!(source.body, bytes);
     }
 
     #[test]

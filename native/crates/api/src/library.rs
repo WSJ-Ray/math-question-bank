@@ -46,7 +46,10 @@ pub fn handles(method: &str, path: &str) -> bool {
             | ["questions", "association-candidates"],
         )
         | ("POST", ["questions", "check-duplicates"] | ["format", "fractions"])
-        | ("POST", ["paper", "local-select" | "variants"] | ["settings", "save"])
+        | (
+            "POST",
+            ["paper", "local-select" | "variants" | "check-selection"] | ["settings", "save"],
+        )
         | ("GET" | "POST", ["config", "metadata"])
         | ("GET", ["config", "curriculum-presets", _])
         | ("POST", ["questions" | "knowledge-points"] | ["paper", "save"]) => true,
@@ -261,7 +264,12 @@ impl Library {
         if method == "POST" && route.as_slice() == ["config", "metadata"] {
             return curriculum::save(self, &meta, input);
         }
-        if method == "POST" && matches!(route.as_slice(), ["paper", "local-select" | "variants"]) {
+        if method == "POST"
+            && matches!(
+                route.as_slice(),
+                ["paper", "local-select" | "variants" | "check-selection"]
+            )
+        {
             if input
                 .get("expected_version_code")
                 .is_some_and(|v| !v.is_null() && v.as_str() != Some(active))
@@ -270,10 +278,11 @@ impl Library {
             }
             let db = ReadOnlyDatabase::open(self.project.database())
                 .map_err(|_| error(503, "题库无法读取"))?;
-            if route[1] == "variants" {
-                return selection::variants::find(db.connection(), active, input);
-            }
-            return selection::local(db.connection(), active, input);
+            return match route[1] {
+                "variants" => selection::variants::find(db.connection(), active, input),
+                "check-selection" => selection::variants::check(db.connection(), active, input),
+                _ => selection::local(db.connection(), active, input),
+            };
         }
         if method == "GET"
             || (method == "POST" && route.as_slice() == ["questions", "check-duplicates"])

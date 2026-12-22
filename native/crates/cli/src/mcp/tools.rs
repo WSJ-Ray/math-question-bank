@@ -302,6 +302,16 @@ pub(super) fn call(root: &Project, name: &str, a: &V) -> R<V> {
     if !valid(a, &schema["inputSchema"]) {
         return Err(BAD);
     }
+    if name == "get_shared_cart" {
+        verified(root)?;
+        return mathbank_api::mcp_cart::read(
+            root,
+            st(a, "cart_id", ""),
+            num(a, "page", 1) as usize,
+            num(a, "page_size", 5) as usize,
+            num(a, "content_offset", 0) as usize,
+        );
+    }
     verified(root)?;
     let db = reader::read_database(root).map_err(|_| DB)?;
     let meta = reader::metadata(root);

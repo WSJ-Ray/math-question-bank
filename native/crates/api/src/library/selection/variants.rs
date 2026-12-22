@@ -1,8 +1,9 @@
 //! Local variant recommendations. Labels and their evidence patterns are adapted
 //! from JudgePeach/MathBank V4.0.0 (AGPL-3.0). Never submit material to a model.
 use super::*;
-use crate::library::missing;
+use crate::library::{error, missing};
 use rusqlite::OptionalExtension;
+use serde::Deserialize;
 
 const MAX_CANDIDATES: usize = 120;
 const MAX_RESULTS: usize = 12;
@@ -209,7 +210,62 @@ fn neighborhood(c: &Connection, qid: i64, seed: &ProblemText) -> Result<BTreeSet
     Ok(candidates)
 }
 fn revision(row: &Value) -> String {
+    let mut row = row.clone();
+    if let Some(fields) = row.as_object_mut() {
+        // Display numbers and usage can change independently of this question.
+        fields.remove("seq_num");
+        fields.remove("usage_count");
+    }
     crate::library::hash(row.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewItem {
+    id: i64,
+    revision: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewRequest {
+    items: Vec<ReviewItem>,
+    #[serde(default, rename = "expected_version_code")]
+    _expected_version_code: Option<String>,
+}
+
+/// A read-only, all-or-nothing recheck under the same snapshot. Reject any
+/// unsupported image claims rather than approving only the text by accident.
+pub(in crate::library) fn check(c: &Connection, active: &str, input: &Value) -> Result<Value> {
+    let bad_item = || bad("无效的题目修订信息。");
+    let request: ReviewRequest = Deserialize::deserialize(input).map_err(|_| bad_item())?;
+    if !(1..=30).contains(&request.items.len()) {
+        return Err(bad("请核对 1 至 30 道已查看的题目。"));
+    }
+    let mut expected = BTreeMap::new();
+    for item in request.items {
+        if item.id <= 0
+            || item.revision.len() != 64
+            || !item
+                .revision
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || expected.insert(item.id, item.revision).is_some()
+        {
+            return Err(bad_item());
+        }
+    }
+    let ids = expected.keys().copied().collect::<Vec<_>>();
+    let rows = web::paper_rows(c, &ids, active)?;
+    if rows.len() != ids.len()
+        || rows.iter().any(|row| {
+            let actual = revision(row);
+            row["id"].as_i64().and_then(|id| expected.get(&id)) != Some(&actual)
+        })
+    {
+        return Err(error(409, "审阅期间有题目已修改或删除，请重新查找后加入。"));
+    }
+    Ok(json!({"status":"success","checked_ids":ids}))
 }
 fn same_context(
     seed: &ProblemText,

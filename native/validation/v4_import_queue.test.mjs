@@ -45,7 +45,7 @@ test('pause only stops unclaimed papers; accepted workers settle without cancell
     assert.deepEqual(started, [0,1,2,3]); assert.deepEqual(finished, started);
 });
 
-test('native queue UI accepts four file types and opens a completed paper while another is still running', async () => {
+test('native queue UI accepts four formats and LaTeX ZIP and opens a completed paper while another is still running', async () => {
     const {runInNewContext} = await import('node:vm');
     const {readFile} = await import('node:fs/promises');
     const source = await readFile(new URL('../../static/js/document-import-queue.js', import.meta.url), 'utf8');
@@ -90,14 +90,16 @@ test('native queue UI accepts four file types and opens a completed paper while 
         if (options?.method === 'POST' && !run) {
             const name = options.body.fields.get('file');
             const ext = name.split('.').at(-1).toLowerCase();
-            receipts.set(id, {name, task_id: id, status: 'queued', document_type: ext === 'md' ? 'markdown' : ext});
+            receipts.set(id, {name, task_id: id, status: 'queued', document_type: ext === 'md' ? 'markdown' : ext === 'zip' ? 'tex_project' : ext});
             return {status:'success', task_id:id};
         }
         const task = receipts.get(id);
         if (run) {
             await new Promise(resolve => releases.set(task.name, resolve));
             task.status = 'completed'; task.data = [{content: 'synthetic question'}];
-            task.diagnostics = {}; task.saved_cards = {};
+            task.diagnostics = task.document_type === 'tex_project'
+                ? {tex_project: {entry:'卷/main.tex', files:['卷/main.tex','卷/part.tex'], visits:2}} : {};
+            task.saved_cards = {};
         }
         return structuredClone(task);
     };
@@ -114,18 +116,22 @@ test('native queue UI accepts four file types and opens a completed paper while 
         showToast:msg => notifications.push(msg)};
     runInNewContext(source, context);
     await until(() => node('documentQueueStart').disabled === true);
-    assert.equal(node('documentQueueFiles').accept, '.docx,.pdf,.tex,.md');
+    assert.equal(node('documentQueueFiles').accept, '.docx,.pdf,.tex,.md,.zip');
     assert.equal(node('documentQueueConcurrency').value, '4');
-    await window.MathBankDocumentQueue.add(['slow.docx','page.pdf','typeset.tex','ready.md'].map(name => ({name})));
+    await window.MathBankDocumentQueue.add(['slow.docx','page.pdf','typeset.tex','ready.zip'].map(name => ({name})));
     const done = window.MathBankDocumentQueue.start();
     await until(() => releases.size === 4);
-    releases.get('ready.md')();
+    releases.get('ready.zip')();
     const reviewButton = () => node('documentQueueList').children
-        .find(row => row.children[0]?.textContent.startsWith('ready.md'))
+        .find(row => row.children[0]?.textContent.startsWith('ready.zip'))
         ?.children.at(-1)?.children.find(b => b.textContent === '查看题目');
     await until(() => reviewButton()?.disabled === false);
     await reviewButton().onclick();
-    assert.equal(selected, 'ready.md');
+    assert.equal(selected, 'ready.zip');
+    const reviewRow = node('documentQueueList').children
+        .find(row => row.children[0]?.textContent.startsWith('ready.zip'));
+    assert.ok(reviewRow.children.some(details =>
+        details.children.some(label => label.textContent === '工程来源：卷/main.tex · 2 个 TeX 文件')));
     assert.equal(node('parsedCardsContainer').inert, false);
     assert.equal(window.MathBankDocumentQueue.reviewBusy(), false);
     assert.equal(window.MathBankDocumentQueue.active(), true);

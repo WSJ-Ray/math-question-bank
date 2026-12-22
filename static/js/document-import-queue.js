@@ -121,16 +121,16 @@
         const selected = Array.from(files);
         if (!selected.length) return;
         return edit(async () => {
-            const types = native ? /\.(docx|pdf|tex|md)$/i : /\.(docx|pdf)$/i;
+            const types = native ? /\.(docx|pdf|tex|md|zip)$/i : /\.(docx|pdf)$/i;
             if (selected.some(file => !types.test(file.name))) {
-                throw new Error(native ? '请选择 Word、PDF、LaTeX 或 Markdown 单文件。' : '批量队列支持 Word（.docx）和 PDF。');
+                throw new Error(native ? '请选择 Word、PDF、LaTeX、Markdown 或 LaTeX 工程 ZIP。' : '批量队列支持 Word（.docx）和 PDF。');
             }
             await reload();
             if (jobs.length + selected.length > 100) throw new Error('队列最多保留 100 份试卷，请移除已处理的记录。');
             let created = Math.max(Date.now(), (jobs[jobs.length - 1]?.created || 0) + 1);
             const additions = selected.map(file => {
                 const ext = types.exec(file.name)[1].toLowerCase();
-                const kind = ext === 'md' ? 'markdown' : ext;
+                const kind = ext === 'md' ? 'markdown' : ext === 'zip' ? 'tex_project' : ext;
                 return {id: crypto.randomUUID(), name: file.name, kind, file,
                     title: file.name.replace(types, ''), created: created++,
                     options: bridge().options(kind), status: 'pending'};
@@ -349,6 +349,17 @@
                 note.className = 'break-words text-slate-500 dark:text-slate-300';
                 note.textContent = job.message;
                 row.append(note);
+            }
+            const project = job.kind === 'tex_project' && job.task?.diagnostics?.tex_project;
+            if (project && Array.isArray(project.files)) {
+                const details = document.createElement('details');
+                const label = document.createElement('summary');
+                label.textContent = '工程来源：' + project.entry + ' · ' + project.files.length + ' 个 TeX 文件';
+                details.append(label);
+                const members = document.createElement('p');
+                members.textContent = project.files.join('、');
+                details.append(members);
+                row.append(details);
             }
             if (job.kind === 'pdf' && job.status === 'pending') renderPdfOptions(row, job);
             const actions = document.createElement('div');
@@ -669,12 +680,12 @@
         files.onchange = event => { add(event.target.files); event.target.value = ''; };
         if (native) {
             const panel = element('documentQueuePanel');
-            files.accept = '.docx,.pdf,.tex,.md';
-            files.setAttribute('aria-label', '添加 Word、PDF、LaTeX 或 Markdown 到队列');
+            files.accept = '.docx,.pdf,.tex,.md,.zip';
+            files.setAttribute('aria-label', '添加 Word、PDF、LaTeX、Markdown 或 LaTeX 工程 ZIP 到队列');
             const title = panel.querySelector('summary');
             if (title) title.textContent = '批量导入 Word、PDF、LaTeX 与 Markdown';
             const note = panel.querySelector('summary + p');
-            if (note) note.textContent = '默认同时本地处理 4 份（最多 2 份 PDF），不调用 AI。完成的试卷可先校对，确认后才入库。文本请选单文件，PDF 能力取决于本机组件。';
+            if (note) note.textContent = '默认同时本地处理 4 份（最多 2 份 PDF），不调用 AI。完成的试卷可先校对，确认后才入库。LaTeX 工程仅支持 ZIP 内无配图的静态子文件；PDF 能力取决于本机组件。';
             const label = document.createElement('label');
             label.textContent = '同时处理份数 ';
             const select = document.createElement('select');

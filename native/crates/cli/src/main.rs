@@ -141,6 +141,14 @@ fn run() -> Result<(), Error> {
         }
         return mcp::run(&root, io::stdin().lock(), io::stdout().lock()).map_err(Error::from);
     }
+    if command == "backup-tick" {
+        if args.next().is_some() {
+            return Err(Error::Config);
+        }
+        let report = mathbank_backup::automatic::tick(&root).map_err(archive_error)?;
+        writeln!(io::stdout(), "{report}")?;
+        return Ok(());
+    }
     if command == "serve" {
         let port = match args.next() {
             None => None,

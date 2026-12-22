@@ -1411,23 +1411,41 @@
         const title = node('h2', '找变式', 'text-lg font-bold'); title.id = 'paperVariantTitle';
         dialog.setAttribute('aria-labelledby',title.id);
         const status = node('p', '', 'my-2 text-sm'); status.setAttribute('role','status');
+        const filtersBar = node('div', '', 'flex flex-wrap gap-2 my-2');
+        filtersBar.setAttribute('role', 'group');
+        filtersBar.setAttribute('aria-label', '按变式依据筛选');
         const list = node('section'), footer = node('footer', '', 'flex flex-wrap gap-3 my-3');
+        const hiddenPicks = node('p', '', 'text-sm');
+        hiddenPicks.setAttribute('aria-live', 'polite');
         const scope = button('改在全库查找'), cancel = button('取消'), accept = button('加入勾选题目');
-        footer.append(scope, cancel, accept); dialog.append(title, status, list, footer);
+        footer.append(scope, cancel, accept);
+        dialog.append(title, status, filtersBar, list, hiddenPicks, footer);
         let scoped = true, busy = false, rows = [], seedRev, controller;
         const checked = new Set();
+        const reasonNames = {method:'同解法', pitfall:'同易错点', structure:'题干相近', linked:'已关联', points:'考点组合'};
         const changed = '题目、教材、筛选或卷面已变化，请重新查找。';
-        const controls = () => {scope.disabled=busy||!!checked.size; accept.disabled=busy||!checked.size;
-            accept.textContent='加入勾选的 '+checked.size+' 题';};
-        const search = async () => {
+        const controls = () => {
+            scope.disabled=busy||!!checked.size; accept.disabled=busy||!checked.size;
+            accept.textContent='加入勾选的 '+checked.size+' 题';
+            const hidden=list.querySelectorAll('article[hidden] input:checked').length;
+            hiddenPicks.textContent=hidden ? '其他分类里已勾选的 '+hidden+' 道题也会加入。' : '';
+            list.inert=busy; filtersBar.inert=busy;
+            dialog.setAttribute('aria-busy',String(busy));
+        };
+        const search = async (useScope = scoped) => {
             if (!current()) throw Error(changed);
             const filters = getPaperAiSelectionRequest();
             for (const key of ['prompt','limit','paper_type','reference_mode','reference_key']) delete filters[key];
+            const f=store.filters;
+            if (Array.isArray(f.sub_knowledge) && f.sub_knowledge.length) {
+                filters.sub_knowledge=[...f.sub_knowledge];
+                filters.sub_knowledge_mode=f.sub_knowledge_mode||'any';
+            }
             // An exact display number locates the example; never use it to exclude alternatives.
             if (/^#\d+$/.test(String(filters.keyword||'').trim())) filters.keyword='';
             const base={question_id:qid,exclude_ids:cart.map(x=>Number(x.id)),expected_version_code:window.activeCurriculumVersion||null};
             const response=await fetch('/api/paper/variants',{method:'POST',headers:{'Content-Type':'application/json'},
-                body:JSON.stringify(scoped ? {...filters,...base}:base),signal:controller.signal});
+                body:JSON.stringify(useScope ? {...filters,...base}:base),signal:controller.signal});
             const data=await response.json();
             if (!current() || !dialog.open) throw Error(changed);
             if (!response.ok||data.status!=='success'||data.seed?.id!==qid||!Array.isArray(data.data))
@@ -1435,17 +1453,31 @@
             return data;
         };
         const render = data => {
-            rows=data.data; seedRev=data.seed.selection_revision; checked.clear(); list.replaceChildren();
+            rows=data.data; seedRev=data.seed.selection_revision; checked.clear();
+            list.replaceChildren(); filtersBar.replaceChildren();
             const stem = (box,q) => {
                 const b = node('div');box.append(b);
                 if (typeof window.renderQuestionPreviewContent === 'function')
                     window.renderQuestionPreviewContent(b,q.content||'',{imageLayouts:q.image_layouts});
                 else b.textContent=q.content||'';
             };
-            list.append(node('strong', '原题 #'+data.seed.seq_num));stem(list,data.seed);
+            const addDetails = (box,q) => {
+                const details = node('details');
+                details.append(node('summary','查看答案、解析与教师评析'));
+                for (const [name,text] of [['答案与解析',q.answer_markdown],['教师评析',q.review]]) {
+                    if (!text) continue;
+                    details.append(node('strong',name));stem(details,{...q,content:text});
+                }
+                if (details.children.length>1) box.append(details);
+            };
+            list.append(node('strong', '原题 #'+data.seed.seq_num));stem(list,data.seed);addDetails(list,data.seed);
+            if (cart.some(item=>item.id===qid && item.content_override!=null))
+                list.append(node('p','本卷题文已修改，变式按题库原题查找。','text-sm'));
             status.textContent=(scoped?'当前筛选':'全库')+' · '+(rows.length?'找到 '+rows.length+' 道有依据的候选。':'暂未找到有充分依据的变式。');
+            const cards=[];
             for (const q of rows) {
                 const card=node('article','','my-3 border rounded-lg p-3'), label=node('label','');
+                cards.push({card,kinds:q.variant_match.reasons.map(reason=>reason.kind)});
                 const check=node('input');check.type='checkbox';check.onchange=()=>{if(check.checked)checked.add(q.id);else checked.delete(q.id);controls();};
                 label.append(check,document.createTextNode(' 题库 #'+q.seq_num));card.append(label);stem(card,q);
                 for(const reason of q.variant_match.reasons){
@@ -1455,26 +1487,49 @@
                         proof.append(node('p',who+({review:'评析',answer_markdown:'解析'}[part.field]||'')+'：'+part.quote));
                     card.append(proof);
                 }
-                list.append(card);
+                addDetails(card,q);list.append(card);
             }
+            const counts=Object.keys(reasonNames).map(kind=>[kind,cards.filter(row=>row.kinds.includes(kind)).length]);
+            for (const [kind,count] of [['all',cards.length],...counts]) {
+                if (!count || (kind!=='all' && count===cards.length)) continue;
+                const tab=button((reasonNames[kind]||'全部')+' '+count);
+                tab.setAttribute('aria-pressed',String(kind==='all'));
+                tab.onclick=()=>{
+                    for (const {card,kinds} of cards) card.hidden=kind!=='all'&&!kinds.includes(kind);
+                    for (const item of filtersBar.children) item.setAttribute('aria-pressed',String(item===tab));
+                    controls();
+                };
+                filtersBar.append(tab);
+            }
+            filtersBar.hidden=filtersBar.children.length<2;
             scope.textContent=scoped?'改在全库查找':'沿用组卷筛选';
         };
         const run = async action => {
             if(busy)return;busy=true;controls();controller=new AbortController();
-            try {await action();}catch(e){if(dialog.open)status.textContent=e.message||'暂时无法查找变式。';}
-            finally {busy=false;controls();}
+            const timer=setTimeout(()=>controller.abort(),window.MathBankTimeouts?.QUERY_MS||60000);
+            try {await action();}catch(e){if(dialog.open)status.textContent=e.name==='AbortError'?'查询超时，请重试。'
+                : e.message||'暂时无法查找变式。';}
+            finally {clearTimeout(timer);busy=false;controls();}
         };
-        scope.onclick=()=>run(async()=>{scoped=!scoped; rows=[]; checked.clear(); list.replaceChildren(); render(await search());});
+        scope.onclick=()=>run(async()=>{
+            const next=!scoped, data=await search(next);
+            scoped=next;render(data);
+        });
         cancel.onclick=()=>dialog.close();
         accept.onclick=()=>run(async()=>{
-            const next=await search();
-            const live=new Map(next.data.map(q=>[q.id,q]));
+            if (!current()) throw Error(changed);
             const selected=rows.filter(q=>checked.has(q.id));
-            if(seedRev!==next.seed.selection_revision || selected.some(q=>q.selection_revision!==live.get(q.id)?.selection_revision))
-                throw Error(changed);
+            const items=[{id:qid,revision:seedRev},...selected.map(q=>({id:q.id,revision:q.selection_revision}))];
+            const response=await fetch('/api/paper/check-selection',{method:'POST',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({items,expected_version_code:window.activeCurriculumVersion||null}),signal:controller.signal});
+            const result=await response.json();
+            if (!dialog.open || !current()) throw Error(changed);
+            if (!response.ok || result.status!=='success') throw Error(result.detail||'无法核对已选题。');
+            const verified=new Set(result.checked_ids);
+            if (verified.size!==items.length || items.some(item=>!verified.has(item.id))) throw Error(changed);
             for(const q of selected) {
                 if(q.id===qid||window.isInCart(q.id))continue;
-                const {variant_match,selection_revision,...question}=live.get(q.id);
+                const {variant_match,selection_revision,...question}=q;
                 store.questionsMap[q.id]=question;seedPaperAnswerCache(question);
                 cart.push({id:q.id,score:q.question_type==='detailed_answer'?12:5});
             }
@@ -1482,7 +1537,9 @@
         });
         try {
             document.body.append(dialog);
-            const closed=new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+            const closed=new Promise(resolve=>dialog.addEventListener('close',()=>{
+                controller?.abort();resolve();
+            },{once:true}));
             dialog.showModal();cancel.focus();await run(async()=>render(await search()));await closed;
         } finally {
             controller?.abort(); dialog.remove(); finishPaperAction('variants');
@@ -2552,6 +2609,7 @@
                         <button type="button" onclick="exportPaperPdf('paper')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="编译并打开试卷 PDF 预览"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i><span>PDF 预览</span></button>
                         <button type="button" onclick="exportPaperPdf('answers')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="按所选教师卷格式导出答案与解析"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i><span>答案 PDF</span></button>
                         <button type="button" onclick="exportPaperWord()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="导出可编辑 Word 试卷正文"><i class="fa-solid fa-file-word" aria-hidden="true"></i><span>Word 导出</span></button>
+                        ${window.__mathbankNativeOnly ? `<button type="button" onclick="exportPaperWord('raster')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="本次使用内置 Word 导出；公式以图片保留"><i class="fa-solid fa-file-image" aria-hidden="true"></i><span>Word 兼容导出</span></button>` : ''}
                         <button type="button" onclick="exportPaperBundle()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="打包导出 LaTeX 源码、插图及编译好的 PDF"><i class="fa-solid fa-box-archive" aria-hidden="true"></i><span>LaTeX 打包</span></button>
                     </div>
                     ${meta.paper_type === 'exam_19' ? `
@@ -3346,6 +3404,30 @@
         }
         presentPaper(store.cart, store.meta, item => store.questionsMap[item.id], 'paper', button);
     });
+    // Use the same section ordering and numbering as the A4 preview.
+    window.captureMcpPaperCart = function () {
+        const { cart, meta, questionsMap } = window.PaperStore;
+        const ordered = getNumberedPaperSections(cart, meta, item => questionsMap[item.id])
+            .flatMap(section => section.items);
+        if (ordered.length !== cart.length) throw Error('有题目没有出现在卷面，请核对卷面后重试。');
+        return {
+            title: String(meta.title || '未命名试卷'),
+            subtitle: String(meta.subtitle || ''),
+            paper_type: String(meta.paper_type || 'exam'),
+            items: ordered.map(item => {
+                const original = questionsMap[item.id];
+                return {
+                    id: Number(item.id),
+                    score: normalizePaperScore(item.score),
+                    paper_number: item.questionNumber,
+                    question_type: original.question_type,
+                    original_content: original.content,
+                    content_override: item.content_override ?? null,
+                    solution_space_lines: item.solution_space_lines ?? null
+                };
+            })
+        };
+    };
 
     function generateA4PaperPagesHtml(cart, meta, totalCount, totalScore) {
         if (cart.length === 0) {
@@ -4774,6 +4856,10 @@
         }
     }
 
+    function confirmRasterWordExport(reason = '') {
+        return window.confirm(reason + '是否仅为本次启用 Word 兼容导出？正文仍可编辑；公式将保留为图片，含公式时需要本机 XeLaTeX 和 pdftocairo。取消不会导出。');
+    }
+
     async function ensurePandocForWordExport() {
         let response;
         try {
@@ -4783,7 +4869,7 @@
             const state = data.pandoc || {};
             if (state.available || state.status === 'ready') return true;
             if (window.__mathbankNativeOnly) {
-                return window.confirm('未检测到 Pandoc。是否仅为本次启用兼容导出？公式将保留为图片，需要本机 XeLaTeX 和 pdftocairo。取消不会导出。')
+                return confirmRasterWordExport('未检测到 Pandoc。')
                     ? 'raster' : false;
             }
             if (['queued', 'downloading', 'verifying'].includes(state.status) && state.task_id) {
@@ -4886,7 +4972,8 @@
         }
     }
 
-    window.exportPaperWord = async function () {
+    window.exportPaperWord = async function (mode = 'editable') {
+        if (!['editable', 'raster'].includes(mode) || mode === 'raster' && !window.__mathbankNativeOnly) return;
         const cart = window.PaperStore.cart;
         if (cart.length === 0) {
             if (window.showToast) window.showToast('卷面为空，无法导出 Word 试卷', 'warning');
@@ -4897,7 +4984,9 @@
         const expectedCartSignature = getPaperCartSignature();
         try {
             if (!await ensurePaperCartReady('导出 Word 试卷', expectedCartSignature)) return;
-            const wordMode = await ensurePandocForWordExport();
+            const wordMode = mode === 'raster'
+                ? (confirmRasterWordExport() ? 'raster' : false)
+                : await ensurePandocForWordExport();
             if (!wordMode) return;
             if (!isPaperCartSnapshotCurrent(expectedCartSignature, '导出 Word 试卷')) return;
             const payload = {

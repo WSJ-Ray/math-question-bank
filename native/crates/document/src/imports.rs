@@ -4,9 +4,11 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 mod draft;
+mod project;
 mod scan;
 mod tex;
 pub use draft::draft;
+pub use project::draft_tex_archive;
 
 macro_rules! re {
     ($p:literal) => {{

@@ -20,6 +20,9 @@ const browser = await chromium.launch({ ...(process.env.CHROMIUM_PATH ? {executa
 try {
  const page = await browser.newPage({viewport:{width:1440,height:900}});
  page.setDefaultTimeout(8500);
+ let holdSecondQuestion;
+ let heldRequestSeen = false;
+ let rejectSecondQuestion = false;
  if (process.env.DEBUG_LESSON) {
    page.on('pageerror', e => console.error(e.message));
    page.on('console', m => { if(m.type()==='error') console.error(m.text()); });
@@ -31,6 +34,17 @@ try {
    const asset = manifest.get(url.pathname.startsWith('/static/test_uploads/') ? '/static/favicon.png' : url.pathname);
    if (asset) return route.fulfill({contentType:asset.type, body:await readFile(asset.file)});
    if (url.pathname.startsWith('/api/')) {
+     if (url.pathname === '/api/questions/89') {
+       if (holdSecondQuestion) {
+         const gate = holdSecondQuestion;
+         heldRequestSeen = true;
+         await gate;
+       }
+       if (rejectSecondQuestion) {
+         rejectSecondQuestion = false;
+         return route.fulfill({status:503,json:{detail:'Fixture read unavailable'}});
+       }
+     }
      const body = url.pathname === '/api/questions' ? {items:q,total:2,total_pages:1,page:1} :
        q.find(x=>url.pathname==='/api/questions/'+x.id) ??
        (url.pathname === '/api/paper/questions' ? {status:'success', data:q} :
@@ -72,10 +86,39 @@ try {
  await page.click('.saved-paper-lesson-action');
  await page.waitForFunction(()=>studioDialog.open && !studioReveal.disabled && !!studioStem.textContent);
  assert.deepEqual(await page.locator('#studioQuestionList button').allTextContents(),['1','15']);
- await page.click('#studioReveal'); await page.click('#studioNext');
- await page.waitForFunction(()=>studioStem.textContent.includes('本卷改写'));
- assert(await page.evaluate(()=>studioSolution.hidden && !studioAnswer.hasChildNodes()));
+ await page.click('#studioReveal');
+ let releaseSecond;
+ holdSecondQuestion = new Promise(resolve => { releaseSecond = resolve; });
+ await page.click('#studioNext');
+ try {
+   for (let n=0; n<80 && !heldRequestSeen; n++) await new Promise(r=>setTimeout(r,25));
+   assert(heldRequestSeen,'Expected a pending second-question request');
+   assert(await page.evaluate(()=>studioStem.getAttribute('aria-busy')==='true'
+        && studioSolution.hidden && !studioAnswer.hasChildNodes() && document.activeElement===studioReading));
+   await page.keyboard.press('ArrowLeft');
+   await page.waitForFunction(()=>studioAnnouncement.textContent==='第 1 题已就绪');
+ } finally {
+   holdSecondQuestion = null;
+   releaseSecond();
+ }
+ assert(await page.evaluate(()=>studioStem.textContent.includes('选择') && !studioStem.textContent.includes('本卷改写')));
+ rejectSecondQuestion = true;
+ await page.click('#studioNext');
+ await page.locator('#studioRetry').waitFor({state:'visible'});
+ assert(await page.evaluate(()=>studioAnnouncement.textContent==='' && studioStem.getAttribute('aria-busy')==='false'
+        && studioStatus.textContent==='未能读取这道题。' && !studioStem.hasChildNodes()));
+ await page.click('#studioRetry');
+ await page.waitForFunction(()=>studioAnnouncement.textContent==='第 15 题已就绪');
+ assert(await page.evaluate(()=>studioRetry.hidden && studioStem.textContent.includes('本卷改写')
+        && document.activeElement===studioReading));
+ const lastNav=page.locator('#studioQuestionList button').last();
+ await lastNav.focus();
+ await page.keyboard.press('ArrowLeft');
+ await page.waitForFunction(()=>studioAnnouncement.textContent==='第 1 题已就绪');
+ assert(await page.evaluate(()=>document.activeElement===studioQuestionList.querySelector('[aria-current]')));
+ await page.locator('.saved-paper-lesson-action').evaluate(el=>el.remove());
  await page.click('#studioClose');
+ assert(await page.evaluate(()=>document.activeElement===appNavRecords));
  await page.click('.saved-paper-load-action');
  await page.click('#studioFromPaper');
  if (process.env.DEBUG_LESSON) console.error(await page.evaluate(()=>({workspace:PaperStore.activeWorkspace, meta:PaperStore.meta.title, cart:PaperStore.cart, keys:Object.keys(PaperStore.questionsMap), status:studioStatus.textContent, open:studioDialog.open})));
@@ -86,6 +129,22 @@ try {
  await page.click('#studioReveal');
  const reading=await page.locator('#studioReading').boundingBox(), answer=await page.locator('#studioSolution').boundingBox();
  assert(reading && answer && answer.y>=reading.y+reading.height-1);
+ assert(await page.evaluate(()=>studioDialog.scrollWidth===studioDialog.clientWidth
+        && studioReveal.getBoundingClientRect().bottom<=innerHeight));
+ await page.click('#studioPen');
+ assert(await page.evaluate(()=>!studioInkOptions.hidden && studioInkOptions.getAttribute('role')==='group'
+        && studioInkOptions.getBoundingClientRect().right<=innerWidth
+        && studioInkOptions.getBoundingClientRect().top>0));
+ await page.locator('#studioInkOptions [data-pen-width]').first().focus();
+ await page.keyboard.press('Escape');
+ assert(await page.evaluate(()=>studioDialog.open && studioInkOptions.hidden && document.activeElement===studioPen));
+ await page.click('#studioEraser');
+ assert(await page.evaluate(()=>{
+   const panel=studioEraserOptions.getBoundingClientRect(), trigger=studioEraser.getBoundingClientRect();
+   return !studioEraserOptions.hidden && studioEraser.getAttribute('aria-expanded')==='true'
+     && panel.left>=0 && panel.right<=innerWidth && panel.top>=0 && panel.bottom<trigger.top
+     && Math.abs((panel.left+panel.right)-(trigger.left+trigger.right))<=2;
+ }));
  await page.click('#studioClose');
- console.log('PASS: bank / saved paper / editing paper; printed numbering and override, answer concealment, math, ink/erase/undo/redo, fullscreen/focus, phone split layout');
+ console.log('PASS: 3 entrances; math, ink, fullscreen; slow-load cancellation, retry, keyboard/focus, announcements, 375px panes and ink controls');
 } finally { await browser.close(); }

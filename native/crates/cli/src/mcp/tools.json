@@ -972,5 +972,44 @@
       "idempotentHint": true,
       "openWorldHint": false
     }
+  },
+  {
+    "name": "get_shared_cart",
+    "description": "按老师主动分享的选题篮编号读取卷面、分值和考点；不返回答案，不查找其它篮子。长题可按位置续读。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cart_id": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 32
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        "page_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "content_offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 40000
+        }
+      },
+      "required": [
+        "cart_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
   }
 ]

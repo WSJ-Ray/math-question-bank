@@ -1241,6 +1241,7 @@
                             </div>
                                 <button type="button" id="studioFromPaper" class="glass-btn" title="按卷面顺序讲题" disabled><i class="fa-solid fa-chalkboard" aria-hidden="true"></i> 整卷讲题</button>
                             <span class="paper-live-badge"><span aria-hidden="true"></span> 实时预览</span>
+                            <button type="button" id="paperMcpShare" class="text-sm text-brand-600 px-3 min-h-[44px]" hidden>助手复核</button>
                         </div>
                         <div class="flex-1 flex flex-col overflow-hidden" id="paperCanvasSection">
                             <!-- Rendered by paper.js -->
@@ -1249,6 +1250,14 @@
                 </div>
             </div>
         </div>
+        <dialog id="paperMcpShareDialog" aria-labelledby="paperMcpShareTitle" class="p-5 rounded-lg max-w-lg w-[90vw] max-h-[80vh] overflow-y-auto">
+            <h2 id="paperMcpShareTitle" class="font-bold text-lg">向本机助手分享选题篮</h2>
+            <p class="text-sm my-3">编号 24 小时有效。只读当前分享的卷面题文、分值和考点，不含答案和评析。助手可能把它读取的题文发给模型服务。</p>
+            <p id="paperMcpShareStatus" aria-live="polite" class="text-sm my-2"></p>
+            <ul id="paperMcpShareList" class="text-sm my-2 space-y-3" aria-label="当前题库的有效分享"></ul>
+            <button type="button" id="paperMcpShareCreate" class="text-brand-600 min-h-[44px] px-3">分享当前选题篮</button>
+            <button type="button" id="paperMcpShareClose" class="min-h-[44px] px-3">关闭</button>
+        </dialog>
         <!-- End of Paper Workspace Section -->
 
         <!-- Workspace 3: Saved paper records -->
@@ -2549,8 +2558,9 @@
                     <section class="lesson-reading" id="studioReading" tabindex="0" aria-labelledby="studioQuestion">
                         <div class="lesson-page">
                             <div class="lesson-title"><h2 id="studioQuestion">正在读题…</h2><p id="studioMeta"></p></div>
-                            <div id="studioStem" class="question-stem-preview preview-box"></div>
+                            <div id="studioStem" class="question-stem-preview preview-box" aria-busy="false"></div>
                             <p id="studioStatus" role="status"></p>
+                            <p id="studioAnnouncement" class="lesson-announcement" role="status" aria-atomic="true"></p>
                             <button id="studioRetry" type="button" hidden>重新读取</button>
                             <svg id="studioInkSheet" class="lesson-ink-sheet" aria-hidden="true"><defs></defs><g></g><circle hidden></circle></svg>
                         </div>
@@ -2566,7 +2576,7 @@
                 <nav id="studioNavigator" class="lesson-navigator" aria-labelledby="studioNavigatorTitle" hidden>
                     <div class="lesson-navigator-heading">
                         <h2 id="studioNavigatorTitle">试卷题目</h2>
-                        <span id="studioPosition" aria-live="polite"></span>
+                        <span id="studioPosition"></span>
                     </div>
                     <ol id="studioQuestionList" class="lesson-question-list"></ol>
                     <div class="lesson-paging">
@@ -2622,6 +2632,7 @@
     <script src="/static/js/lesson-studio.js"></script>
     <script src="/static/js/paper-live-preview.js"></script>
     <script src="/static/js/paper.js"></script>
+    <script src="/static/js/mcp-cart.js"></script>
     <script src="/static/js/dashboard.js"></script>
     <script src="/static/js/workspace.js"></script>
     <!-- QA_START -->

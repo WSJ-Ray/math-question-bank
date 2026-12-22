@@ -99,6 +99,58 @@ async fn request(
 }
 
 #[tauri::command]
+async fn share_mcp_cart(
+    window: WebviewWindow,
+    state: State<'_, Service>,
+    payload: mathbank_api::mcp_cart::ShareInput,
+) -> Result<Option<serde_json::Value>, String> {
+    use mathbank_api::mcp_cart;
+    check(&window)?;
+    let root = state.root().clone();
+    let bank = root.clone();
+    let draft = tauri::async_runtime::spawn_blocking(move || mcp_cart::prepare(&bank, payload))
+        .await
+        .map_err(|_| "选题篮读取失败")??;
+    let choice = rfd::AsyncMessageDialog::new()
+        .set_parent(&window)
+        .set_title("MathBank · 向本机助手分享选题篮")
+        .set_description(draft.dialog())
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show()
+        .await;
+    if choice != rfd::MessageDialogResult::Yes {
+        return Ok(None);
+    }
+    check(&window)?;
+    tauri::async_runtime::spawn_blocking(move || mcp_cart::publish(&root, draft))
+        .await
+        .map_err(|_| "选题篮分享失败")?
+        .map(Some)
+        .map_err(String::from)
+}
+
+#[tauri::command]
+async fn manage_mcp_carts(
+    window: WebviewWindow,
+    state: State<'_, Service>,
+    cart_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    use mathbank_api::mcp_cart;
+    check(&window)?;
+    let root = state.root().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(id) = cart_id {
+            mcp_cart::revoke(&root, &id)
+        } else {
+            mcp_cart::list(&root)
+        }
+    })
+    .await
+    .map_err(|_| "选题篮操作失败")?
+    .map_err(String::from)
+}
+
+#[tauri::command]
 async fn save_export(
     window: WebviewWindow,
     folder: State<'_, ExportFolder>,
@@ -381,6 +433,8 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
         .manage(ExportFolder::default())
         .invoke_handler(tauri::generate_handler![
             request,
+            share_mcp_cart,
+            manage_mcp_carts,
             save_export,
             preview_pdf,
             save_transfer,
