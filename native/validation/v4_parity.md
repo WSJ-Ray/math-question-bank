@@ -26,3 +26,7 @@
 - `cargo check --locked --offline --manifest-path native/Cargo.toml -p mathbank-desktop` 和格式检查通过。编译检查不等同于 WebView2 真窗口验收。
 - 汇合后 Node 9/9；真实 Chromium 加合成接口验证讲题台和手机草稿接续。变式界面与 Rust 接口分别已有合成验收，尚未跑 macOS WebKit 真机或手机跨网。
 - 这不是完整 4.0.0 对齐，也不是可替换正式目录的发行包。上游手机配对、MCP 写入与批准流程、导入保真、实际打印导出、自动备份调度有未完成项；尚未推送或发布。
+
+## 第二轮（同一独立 Windows 候选）
+
+MCP 新增生成手动配置的命令，不写客户端配置。组卷可显式开启自动准备成品 PDF，默认关闭；桌面仍须主动打开现有 PDF 窗口，不是上游逐页内嵌。Windows MCP 回归 5/5、Node 15/15、桌面编译检查和格式检查通过；PDF 相关结果使用合成响应，未验证真实 XeLaTeX 出件和 WebView 渲染。

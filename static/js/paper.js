@@ -1281,6 +1281,7 @@
 
         if (key === 'answer_mode') return;
         if (key === 'title' || key === 'subtitle') {
+            paperLiveController?.sync();
             syncCanvasHeaderMeta(key, value);
             if (typeof window.scheduleActiveA4Repagination === 'function') {
                 window.scheduleActiveA4Repagination();
@@ -2298,6 +2299,121 @@
         }
     }
 
+    let paperLiveController = null;
+    let paperLiveUrl = '';
+    let paperLiveBlob = null;
+
+    function paperLiveSnapshot() {
+        const {cart, cartQuestionLoad: load, questionsMap, meta} = window.PaperStore;
+        if (!cart.length || load.loading || load.failedIds?.length
+            || load.confirmedMissingIds?.length || getMissingCartQuestionIds().length) return null;
+        const questions = buildCartQuestionsPayload();
+        const payload = {
+            title: meta.title, subtitle: meta.subtitle, paper_type: meta.paper_type,
+            section_order: normalizeSectionOrder(meta.section_order),
+            show_notice: meta.show_notice !== false, show_secret: meta.show_secret !== false,
+            target: 'paper', questions
+        };
+        const sources = cart.map(item => {
+            const q = questionsMap[item.id];
+            return [q.content, q.question_type, q.question_references, q.image_paths,
+                q.image_layouts, q.tikz_code, q.content_tikz_assets, q.answer_tikz_assets, q.answer_markdown];
+        });
+        const body = JSON.stringify(payload);
+        return {body, key: JSON.stringify([body, sources])};
+    }
+
+    async function compilePaperLivePreview({body}) {
+        const response = await fetch('/api/paper/export/pdf', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body
+        });
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            const fallback = response.status === 429
+                ? '本机正在导出其他试卷。完成后可手动重新编译预览。' : '成品预览编译失败。';
+            throw new Error(data.message || fallback);
+        }
+        if (response.headers.get('content-type')?.split(';')[0].trim() !== 'application/pdf') {
+            throw new Error('成品预览没有返回 PDF。');
+        }
+        const blob = await response.blob();
+        if (blob.size < 12 || blob.size > 48 * 1024 * 1024 || await blob.slice(0, 5).text() !== '%PDF-') {
+            throw new Error('成品 PDF 不完整或超出大小限制。');
+        }
+        return blob;
+    }
+
+    function updatePaperLiveControls(state) {
+        if (paperLiveBlob !== state.result) {
+            if (paperLiveUrl) URL.revokeObjectURL(paperLiveUrl);
+            paperLiveBlob = state.result;
+            paperLiveUrl = paperLiveBlob && !window.MathBankClient?.desktop
+                ? URL.createObjectURL(paperLiveBlob) : '';
+        }
+        const panel = document.getElementById('paperLivePanel');
+        const toggle = document.getElementById('paperLiveToggle');
+        if (!panel || !toggle) return;
+        const desktop = Boolean(window.MathBankClient?.desktop);
+        const status = document.getElementById('paperLiveStatus');
+        const refresh = document.getElementById('paperLiveRefresh');
+        const open = document.getElementById('paperLiveOpen');
+        const download = document.getElementById('paperLiveDownload');
+        const frame = document.getElementById('paperLiveFrame');
+        panel.hidden = !state.enabled;
+        panel.setAttribute('aria-busy', String(state.enabled && state.waiting));
+        toggle.setAttribute('aria-expanded', String(state.enabled));
+        toggle.textContent = state.enabled ? '关闭自动成品预览' : '开启自动成品预览';
+        status.textContent = state.result ? '成品 PDF 已就绪。'
+            : state.failure || (state.waiting ? (state.compiling
+                ? '本机正在编译。修改后只保留最新成品。' : '等待输入稳定后在本机编译…')
+                : '加入并加载完整题目后即可预览。');
+        refresh.disabled = state.compiling || !state.result && !state.failure;
+        open.hidden = !desktop || !state.result;
+        download.hidden = !paperLiveUrl;
+        frame.hidden = !paperLiveUrl;
+        if (paperLiveUrl) {
+            download.href = paperLiveUrl;
+            if (frame.getAttribute('src') !== paperLiveUrl) frame.src = paperLiveUrl;
+        } else {
+            download.removeAttribute('href');
+            frame.removeAttribute('src');
+        }
+    }
+
+    function paperLivePreview() {
+        paperLiveController ??= window.MathBankPaperLivePreview.create({
+            snapshot: paperLiveSnapshot,
+            allowed: () => !document.hidden && window.PaperStore.activeWorkspace === 'paper',
+            compile: compilePaperLivePreview,
+            changed: updatePaperLiveControls
+        });
+        return paperLiveController;
+    }
+
+    window.togglePaperLivePreview = function () {
+        if (!window.MathBankPaperLivePreview || window.PaperStore.activeWorkspace !== 'paper') return;
+        const controller = paperLivePreview();
+        controller.setEnabled(!controller.view().enabled);
+    };
+    window.refreshPaperLivePreview = () => paperLiveController?.sync(true);
+    window.openReadyPaperLivePdf = async function () {
+        const client = window.MathBankClient;
+        const blob = paperLiveController?.ready();
+        if (!client?.desktop || !blob) return;
+        const button = document.getElementById('paperLiveOpen');
+        if (!button || button.disabled) return;
+        button.disabled = true;
+        try {
+            await client.previewPdf(blob, 'paper');
+        } catch (error) {
+            window.showToast?.(String(error?.message || error), 'warning');
+        } finally {
+            button.disabled = false;
+        }
+    };
+
     // Render Part 4: Right A4 Canvas & Action Bar
     window.renderPaperCanvas = function () {
         const container = document.getElementById('paperCanvasSection');
@@ -2430,6 +2546,7 @@
                         <button type="button" onclick="savePaperToDb()" ${cart.length ? '' : 'disabled'} class="glass-btn-primary" title="保存当前试卷至本地数据库"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i><span>保存试卷</span></button>
                     </div>
                     <div class="paper-export-actions">
+                        <button id="paperLiveToggle" type="button" onclick="togglePaperLivePreview()" aria-controls="paperLivePanel" aria-expanded="false" class="glass-btn">开启自动成品预览</button>
                         <button type="button" onclick="printPaperLayout()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-edit-print" title="打印当前 A4 排版，也可在打印对话框中另存为 PDF"><i class="fa-solid fa-print" aria-hidden="true"></i><span>按卷面打印</span></button>
                         <button type="button" onclick="printPaperLayout('answers')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-edit-print" title="按卷面题号打印答案与解析，也可在打印对话框中另存为 PDF"><i class="fa-solid fa-file-lines" aria-hidden="true"></i><span>打印答案</span></button>
                         <button type="button" onclick="exportPaperPdf('paper')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="编译并打开试卷 PDF 预览"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i><span>PDF 预览</span></button>
@@ -2445,6 +2562,16 @@
                 </div>
             </div>
 
+            <section id="paperLivePanel" class="w-full shrink-0 rounded-lg border p-3 mb-3" aria-label="成品 PDF 预览" hidden>
+                <p class="text-xs mb-2">开启后，当前卷面会在本机自动编译。切离组卷或隐藏页面会停止排队，不会自动打开窗口。</p>
+                <p id="paperLiveStatus" role="status" class="text-sm mb-2"></p>
+                <div class="flex flex-wrap gap-2 mb-2">
+                    <button id="paperLiveRefresh" type="button" onclick="refreshPaperLivePreview()" class="glass-btn" disabled>重新编译</button>
+                    <button id="paperLiveOpen" type="button" onclick="openReadyPaperLivePdf()" class="glass-btn" hidden>打开成品 PDF</button>
+                    <a id="paperLiveDownload" download="试卷.pdf" class="glass-btn" hidden>下载成品 PDF</a>
+                </div>
+                <iframe id="paperLiveFrame" title="成品 PDF" class="w-full border" style="height: min(68vh, 860px)" hidden></iframe>
+            </section>
             <!-- A4 pages remain direct children for measured pagination. -->
                 ${cartIncomplete ? `
                     <div class="m-auto max-w-sm rounded-2xl border border-dashed border-amber-300 bg-white/80 px-6 py-8 text-center text-amber-800 shadow-sm dark:border-amber-800 dark:bg-slate-900/70 dark:text-amber-200">
@@ -2458,6 +2585,7 @@
 
         // Render math in the editable A4 sheet.
         const sheet = document.getElementById('a4PaperPreviewSheet');
+        paperLiveController?.sync();
         renderPaperExportPreflightHistory();
         renderPaperSubquestionNumbers(sheet);
         applyPaperPreviewZoom(sheet);
@@ -6232,6 +6360,15 @@
 
     // Init on DOMContentLoaded
     document.addEventListener('DOMContentLoaded', function () {
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) paperLiveController?.setEnabled(false);
+        });
+        window.addEventListener('pagehide', () => paperLiveController?.setEnabled(false));
+        if (typeof MutationObserver === 'function') {
+            new MutationObserver(() => {
+                if (window.PaperStore.activeWorkspace !== 'paper') paperLiveController?.setEnabled(false);
+            }).observe(document.body, {attributes: true, attributeFilter: ['data-workspace']});
+        }
         initPaperMobileTabs();
         initPaperSplitResizer();
         loadStateFromStorage();

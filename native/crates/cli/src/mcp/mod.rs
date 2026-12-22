@@ -2,6 +2,7 @@
 use mathbank_core::paths::Project;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
+pub(crate) mod setup;
 mod tools;
 const LIMIT: usize = 128 * 1024;
 const MODERN: &str = "2026-07-28";

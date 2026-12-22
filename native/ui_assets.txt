@@ -25,6 +25,7 @@ text/javascript; charset=utf-8	js/document-import-session.js
 text/javascript; charset=utf-8	js/editor.js
 text/javascript; charset=utf-8	js/import.js
 text/javascript; charset=utf-8	js/ocr.js
+text/javascript; charset=utf-8	js/paper-live-preview.js
 text/javascript; charset=utf-8	js/paper.js
 text/javascript; charset=utf-8	js/lesson-studio.js
 text/javascript; charset=utf-8	js/qa-data.js
