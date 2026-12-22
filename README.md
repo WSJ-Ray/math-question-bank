@@ -56,13 +56,7 @@ node native/packaging/candidate.mjs verify "<构建输出的独立候选目录>"
 
 ## 日常工作
 
-<<<<<<< HEAD
 在**设置 → 关于 → 立即检查更新**查询 [WSJ-Ray 的 GitHub Releases](https://github.com/WSJ-Ray/math-question-bank/releases) 上的正式版本。发现更新后，可打开发布页查看说明并选择对应平台的安装包。检查更新只读取发布信息，安装由你手动完成。
-=======
-首次使用默认为「深海蓝」，已有的主题与明暗偏好会保留。首页入口可进入题库并保留已有筛选。
-题库和组卷支持跨字段多词搜索；输入的每个词均须匹配，`#题号` 则严格按显示题号定位。
-[上游旧版工作台](docs/images/screenshot1.png)与[题库界面](docs/images/screenshot2.png)使用示例题目，仅供外观参考，不是此分支构建或平台验收截图。
->>>>>>> ea4b5fc16bb2d078159ef194c37737b80b579802
 
 1. 在**题库管理**录题，检查公式、图片、来源和教材位置；题号是显示顺序，关联、试卷与 Agent 使用稳定 ID。
 2. 在**导入中心**用支持的 Markdown、TeX 或 Word 原件生成待审材料。Word 能核对有证据的正文、公式和配图；不能确认的内容保留原件或预览，不当作已识别题目。批量队列只有点击入库才写题库，断线按原请求查，不自动重复提交。
@@ -101,10 +95,3 @@ git worktree add --detach ../mathbank-python-history 9ffe3ee54430db0b7055ddc6a61
 仅在那个目录阅读旧 README 及执行旧命令。不要把 Python、锁文件、启动脚本或旧测试复制回现在的 `main`。部分报告另标明 P0 或其他比较器提交，用于辨认当时的证据，不代表当前程序依赖 Python。详见[当前和历史验收入口](native/validation/README.md)。
 
 [GNU AGPLv3 许可证](LICENSE)。
-<<<<<<< HEAD
-=======
-
-## QQ 用户交流群
-
-群号：`1107557945`。可查看[交流群二维码](docs/images/qq-user-group.jpg)。
->>>>>>> ea4b5fc16bb2d078159ef194c37737b80b579802

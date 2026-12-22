@@ -100,12 +100,4 @@ git worktree add --detach ../mathbank-python-history 9ffe3ee54430db0b7055ddc6a61
 
 Read the historical README and run historical commands only in that directory. Do not copy the Python runtime, lockfiles, scripts or tests back into current `main`. Some reports separately pin the P0 comparison revision or other evidence commits; those references do not add a Python dependency to the current app. See [Current and historical validation entry points](native/validation/README.md).
 
-<<<<<<< HEAD
 [GNU AGPLv3 license](LICENSE).
-=======
-[GNU AGPLv3 license](LICENSE).
-
-## QQ user group
-
-Group ID: `1107557945`. See the [group QR code](docs/images/qq-user-group.jpg).
->>>>>>> ea4b5fc16bb2d078159ef194c37737b80b579802
