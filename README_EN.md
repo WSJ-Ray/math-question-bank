@@ -6,6 +6,26 @@ MathBank helps secondary-school math teachers collect, review, classify and find
 
 **Current `main` uses Rust and Tauri. The Python launchers are gone, and the native app does not claim or migrate old libraries automatically.** These are isolated candidates, not a signed release, full cross-platform qualification or a drop-in replacement for every legacy workflow. See [Historical Python material](#historical-python-material) for the old documentation and tools.
 
+## Performance comparison: Rust vs. legacy Python
+
+In the maintainer’s tests, question fingerprint computation (3–8×) and large-scale deduplication (2–6×) saw the biggest speedups. Routine question operations and keyword searches across roughly 10,000 questions saw smaller gains. Timings for live formula preview, A4 exam layout preview, PDF compilation, and AI-related tasks were nearly unchanged.
+
+| Operation | Measured speedup (legacy time ÷ Rust time) | Approximate time saved vs. legacy (calculated from speedup) | Impact |
+| --- | ---: | ---: | --- |
+| Cold start | 2–5× | 50%–80% | Substantial |
+| Routine question creation, retrieval, updates, and deletion | 1.1–1.5× | 9%–33% | Small |
+| Keyword search across roughly 10,000 questions | 1.1–1.5× | 9%–33% | Small |
+| Large-scale question deduplication | 2–6× | 50%–83% | Large |
+| Question fingerprint computation | 3–8× | 67%–88% | Large |
+| Bulk question bank import | 1.5–3× | 33%–67% | Substantial |
+| JSON serialization and bulk export | 2–5× | 50%–80% | Substantial |
+| Image processing | 1.1–2× | 9%–50% | Moderate |
+| Live formula preview | Nearly unchanged | Not quantified | Minimal |
+| A4 exam layout preview | Nearly unchanged | Not quantified | Minimal |
+| PDF compilation | Nearly unchanged | Not quantified | Minimal |
+| Word export | 1–1.3× | 0%–23% | Small |
+| AI-assisted problem solving, OCR, and exam splitting | Nearly unchanged | Not quantified | Minimal |
+
 ## Quick start
 
 ### Run an existing native candidate
