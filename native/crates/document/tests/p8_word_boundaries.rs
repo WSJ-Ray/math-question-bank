@@ -67,7 +67,9 @@ fn word_defaults_and_explicit_empty_glyphs_do_not_create_or_move_marks() {
             "$x$",
         ),
         (
-            format!(r#"<m:groupChr><m:groupChrPr><m:chr m:val="⏞"/><m:pos m:val="top"/></m:groupChrPr>{base}</m:groupChr>"#),
+            format!(
+                r#"<m:groupChr><m:groupChrPr><m:chr m:val="⏞"/><m:pos m:val="top"/></m:groupChrPr>{base}</m:groupChr>"#
+            ),
             r"$\overbrace{x}$",
         ),
         (
@@ -79,7 +81,9 @@ fn word_defaults_and_explicit_empty_glyphs_do_not_create_or_move_marks() {
             "$x$",
         ),
         (
-            format!(r#"<m:nary><m:naryPr><m:chr val="∑"/><m:subHide m:val="0"/><m:supHide m:val="false"/></m:naryPr><m:sub>{run}</m:sub><m:sup>{run}</m:sup>{base}</m:nary>"#),
+            format!(
+                r#"<m:nary><m:naryPr><m:chr val="∑"/><m:subHide m:val="0"/><m:supHide m:val="false"/></m:naryPr><m:sub>{run}</m:sub><m:sup>{run}</m:sup>{base}</m:nary>"#
+            ),
             r"$\sum_{x}^{x} x$",
         ),
         (
@@ -93,8 +97,12 @@ fn word_defaults_and_explicit_empty_glyphs_do_not_create_or_move_marks() {
         assert_eq!(r.markdown, expected);
     }
     for expr in [
-        format!(r#"<m:groupChr><m:groupChrPr><m:pos m:val="top"/></m:groupChrPr>{base}</m:groupChr>"#),
-        format!(r#"<m:groupChr><m:groupChrPr><m:chr m:val="→"/></m:groupChrPr>{base}</m:groupChr>"#),
+        format!(
+            r#"<m:groupChr><m:groupChrPr><m:pos m:val="top"/></m:groupChrPr>{base}</m:groupChr>"#
+        ),
+        format!(
+            r#"<m:groupChr><m:groupChrPr><m:chr m:val="→"/></m:groupChrPr>{base}</m:groupChr>"#
+        ),
         format!(r#"<m:bar><m:barPr><m:pos m:val="future"/></m:barPr>{base}</m:bar>"#),
         format!(r#"<m:d><m:dPr><m:begChr m:val="★"/></m:dPr>{base}{base}</m:d>"#),
         format!("<m:nary><m:naryPr><m:subHide/></m:naryPr><m:sub>{run}</m:sub>{base}</m:nary>"),
