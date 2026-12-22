@@ -1,0 +1,133 @@
+name: v3.1.1 macOS test installers
+
+on:
+  push:
+    branches: [codex/package-v3.1.1-13ba10b]
+
+permissions:
+  contents: write
+
+env:
+  SOURCE_COMMIT: 13ba10bc1b7072929c0121d61fd776df069130be
+  RELEASE_TAG: v3.1.1
+  RELEASE_ID: '492644834'
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  package:
+    if: github.repository == 'WSJ-Ray/math-question-bank'
+    name: Native macOS installer / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+            runner: macos-15
+            suffix: arm64
+          - arch: x86_64
+            target: x86_64-apple-darwin
+            runner: macos-26-intel
+            suffix: x64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 13ba10bc1b7072929c0121d61fd776df069130be
+          persist-credentials: false
+      - name: Verify the release source and native toolchain
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          EXPECTED_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          rustc -vV | /usr/bin/grep -Fx "host: $EXPECTED_TARGET"
+          node -e 'if (+process.versions.node.split(".")[0] < 22) throw Error("Node 22 or newer is required")'
+          node .github/workflows/source-guard.mjs
+          node --test native/packaging/candidate.test.mjs
+          cargo fetch --locked --manifest-path native/Cargo.toml --target "$EXPECTED_TARGET"
+      - name: Build and verify the native disk image
+        id: package
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          EXPECTED_TARGET: ${{ matrix.target }}
+          PACKAGE_SUFFIX: ${{ matrix.suffix }}
+        run: |
+          set -euo pipefail
+          lab="$(mktemp -d "$RUNNER_TEMP/mathbank-v311-dmg-XXXXXX")"
+          node native/packaging/installer.mjs dmg | tee "$lab/installer.log"
+          image="$(tail -n 1 "$lab/installer.log")"
+          test "$(basename "$image")" = "MathBank-3.1.1-macOS-$PACKAGE_SUFFIX.dmg"
+          case "$image" in "$PWD"/Release_Output/*) ;; *) exit 1 ;; esac
+          test -f "$image"
+          output="$(dirname "$image")"
+          (cd "$output" && shasum -a 256 -c SHA256SUMS.txt)
+
+          cargo build --offline --locked --manifest-path native/Cargo.toml -p mathbank-cli --bin mathbank
+          volume="$lab/volume"
+          mkdir "$volume"
+          /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$volume" "$image"
+          trap '/usr/bin/hdiutil detach "$volume"' EXIT
+          executable="$volume/MathBank.app/Contents/MacOS/MathBank"
+          /usr/bin/plutil -lint "$volume/MathBank.app/Contents/Info.plist"
+          test "$(/usr/bin/lipo -archs "$executable")" = "$EXPECTED_ARCH"
+          node --input-type=module - "$volume" "$output" <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { createHash } from 'node:crypto';
+          import { join } from 'node:path';
+          import { verifyVolume } from './native/packaging/installer.mjs';
+          const [volume, output] = process.argv.slice(2);
+          const lock = createHash('sha256').update(readFileSync('native/Cargo.lock')).digest('hex');
+          const manifest = JSON.parse(readFileSync(join(output, 'CANDIDATE-MANIFEST.json'), 'utf8'));
+          assert.equal(manifest.source.git_head, process.env.SOURCE_COMMIT);
+          assert.equal(manifest.source.cargo_lock_sha256, lock);
+          assert.equal(manifest.source.dirty, false);
+          assert.equal(manifest.official_app_version, '3.1.1');
+          assert.equal(manifest.target, process.env.EXPECTED_TARGET);
+          verifyVolume(volume, manifest);
+          JS
+          node .github/workflows/native-entry-smoke.mjs "$executable" native/target/debug/mathbank
+          /usr/bin/hdiutil detach "$volume"
+          trap - EXIT
+          (cd "$output" && shasum -a 256 -c SHA256SUMS.txt)
+          digest="$(shasum -a 256 "$image" | cut -d ' ' -f 1)"
+          printf 'image=%s\nsha256=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MathBank-v3.1.1-macOS-${{ matrix.suffix }}
+          path: ${{ steps.package.outputs.image }}
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+      - name: Attach this verified installer to the existing test release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.package.outputs.image }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          repo="WSJ-Ray/math-question-bank"
+          test "$(gh api "repos/$repo/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')" = "$SOURCE_COMMIT"
+          release="$(gh api "repos/$repo/releases/tags/$RELEASE_TAG")"
+          jq -e --arg source "$SOURCE_COMMIT" --arg id "$RELEASE_ID" \
+            '(.id | tostring) == $id and .target_commitish == $source and .prerelease and (.draft | not) and (.immutable | not)' \
+            <<< "$release" > /dev/null
+          test "$(shasum -a 256 "$IMAGE" | cut -d ' ' -f 1)" = "$SHA256"
+          asset="$(basename "$IMAGE")"
+          existing="$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .digest' <<< "$release")"
+          if [ -z "$existing" ]; then
+            gh release upload "$RELEASE_TAG" "$IMAGE" --repo "$repo"
+          else
+            test "$existing" = "sha256:$SHA256"
+          fi
+          remote_digest="$(gh api "repos/$repo/releases/$RELEASE_ID" | jq -er --arg name "$asset" '.assets[] | select(.name == $name and .state == "uploaded") | .digest')"
+          test "$remote_digest" = "sha256:$SHA256"
+          printf '%s SHA-256 %s\n' "$asset" "$SHA256"

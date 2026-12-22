@@ -2,6 +2,7 @@ name: Native CI
 
 on:
   push:
+    branches-ignore: [codex/package-v3.1.1-13ba10b]
   pull_request:
 
 permissions:
