@@ -252,6 +252,15 @@ fn resource(
     res: &mut tauri::http::Response<std::borrow::Cow<'static, [u8]>>,
 ) {
     let path = req.uri().path();
+    // The same library can reopen its WebView profile with a newer executable.
+    if matches!(path, "/" | "/index.html")
+        || path.starts_with("/static/js/")
+        || path.starts_with("/static/css/")
+    {
+        res.headers_mut()
+            .insert("cache-control", "no-store".parse().unwrap());
+        return;
+    }
     if !path.starts_with("/static/uploads/") && !path.starts_with("/api/") {
         return;
     }

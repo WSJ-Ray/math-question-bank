@@ -95,8 +95,14 @@ try {
     const bootstrap = html.match(/Object\.assign\(window,(\{[^\n]*\})\);/);
     const token = JSON.parse(bootstrap?.[1] ?? '{}').__localToken;
     assert.ok(/^[0-9a-f]{32}$/.test(token),'missing synthetic instance token');
-    await (await response('/static/js/knowledge-points.js',200)).arrayBuffer();
-    await (await response('/static/css/knowledge-points.css',200)).arrayBuffer();
+    const scripts = [...html.matchAll(/<script src="\/static\/js\/([^"]+)"/g)].map(match => match[1]);
+    const order = ['client.js', 'api.js', 'knowledge-points.js', 'editor.js'];
+    assert.deepEqual(scripts.filter(name => order.includes(name)), order);
+    for (const name of ['js/knowledge-points.js', 'css/knowledge-points.css', 'css/app.css']) {
+        const asset = await response('/static/' + name, 200);
+        assert.equal(asset.headers.get('cache-control'), 'no-store', name);
+        assert.ok((await asset.arrayBuffer()).byteLength > 0);
+    }
     await (await response('/static/.env',404)).arrayBuffer();
     await (await response('/api/stats',403,{headers:{'Sec-Fetch-Site':'cross-site'}})).arrayBuffer();
     const request = {
@@ -112,6 +118,12 @@ try {
     })).arrayBuffer();
     const saved = await (await response('/api/questions',200,request)).json();
     assert.ok(Number.isInteger(saved.question?.id),'explicit write not recorded');
+    for (const key of ['q', 'search']) {
+        const params = new URLSearchParams({[key]:'x=1　合成题干',page:'1',page_size:'1'});
+        const matches = await (await response('/api/questions?' + params,200)).json();
+        assert.equal(matches.total, 1);
+        assert.equal(matches.items[0].id, saved.question.id);
+    }
     const stats = await (await response('/api/stats',200)).json();
     assert.equal(stats.total_count,1);
     const stop = id => ({method:'POST',headers:{'X-Local-Token':token,'X-MathBank-Launch-Id':id}});
