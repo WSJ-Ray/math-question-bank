@@ -17,8 +17,8 @@ const root = resolve(dirname(script), '../..');
 const manifestFile = 'CANDIDATE-MANIFEST.json';
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 const copy = (from, to) => copyFileSync(from, to, constants.COPYFILE_EXCL);
-const run = (command, args) => execFileSync(command, args, {
-    cwd: root, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true
+const run = (command, args, stdout = 'inherit') => execFileSync(command, args, {
+    cwd: root, stdio: ['ignore', stdout, 'inherit'], windowsHide: true
 });
 
 export function targetFor(kind, platform = process.platform, arch = process.arch) {
@@ -49,7 +49,7 @@ function windowsSetup(work, lab, manifest, compiler) {
     copy(join(root, 'static/favicon.ico'), join(work, 'MathBank.ico'));
     const iss = join(work, 'windows.iss');
     writeFileSync(iss, '\uFEFF' + readFileSync(join(dirname(script), 'windows.iss'), 'utf8'), {flag: 'wx'});
-    run(compiler, ['/DVersion=' + version, '/DRevision=' + revision, '/DDigest=' + digest, iss]);
+    run(compiler, ['/DVersion=' + version, '/DRevision=' + revision, '/DDigest=' + digest, iss], 2);
     const installer = join(work, 'MathBank-' + version + '-Windows-x64-Setup.exe');
     const log = join(work, 'verify.log');
     // InitializeSetup extracts to Inno's temporary directory and exits before any install.
@@ -113,7 +113,7 @@ function diskImage(work, lab, manifest) {
     return image;
 }
 
-function main(kind) {
+function main(kind, json) {
     const target = targetFor(kind);
     hostTarget(target);
     const compiler = target === WIN ? innoCompiler() : null;
@@ -139,13 +139,16 @@ function main(kind) {
         sums.push(digest + '  ' + basename(src));
     }
     writeFileSync(join(output, 'SHA256SUMS.txt'), sums.join('\n') + '\n', {flag: 'wx'});
-    console.log(join(output, basename(artifact)));
+    const installer = join(output, basename(artifact));
+    // CI must exercise and distribute this build, not recompile an equivalent EXE.
+    console.log(json ? JSON.stringify({ installer, candidate: lab }) : installer);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === script) {
     try {
-        if (process.argv.length !== 3) throw Error('用法：node native/packaging/installer.mjs windows|dmg');
-        main(process.argv[2]);
+        const json = process.argv.length === 4 && process.argv[2] === 'windows' && process.argv[3] === '--json';
+        if (process.argv.length !== 3 && !json) throw Error('Usage: installer.mjs windows [--json] | dmg');
+        main(process.argv[2], json);
     } catch (error) {
         console.error('安装包构建未完成：' + error.message);
         process.exitCode = 1;

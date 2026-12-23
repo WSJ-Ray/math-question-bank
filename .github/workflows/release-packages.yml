@@ -40,12 +40,14 @@ jobs:
           if ((rustc -vV) -notcontains "host: $target") { throw 'Unexpected Rust host' }
           node .github/workflows/source-guard.mjs
           cargo fetch --locked --manifest-path native/Cargo.toml --target $target
-          $setup = node native/packaging/installer.mjs windows | Select-Object -Last 1
-          $lab = node native/packaging/candidate.mjs build --target $target
+          $result = node native/packaging/installer.mjs windows --json | ConvertFrom-Json
+          $setup = $result.installer
+          $lab = $result.candidate
           $manifest = node native/packaging/candidate.mjs verify "$lab" | ConvertFrom-Json
           $setupManifest = Get-Content -Raw -LiteralPath (Join-Path (Split-Path $setup) 'CANDIDATE-MANIFEST.json') | ConvertFrom-Json
           $exe = Join-Path $lab 'portable/MathBank.exe'
-          if ($manifest.source.dirty -or $setupManifest.source.dirty -or
+          if ($manifest.target -cne $target -or $setupManifest.target -cne $target -or
+              $manifest.source.dirty -or $setupManifest.source.dirty -or
               $manifest.source.git_head -cne $env:SOURCE_SHA -or $setupManifest.source.git_head -cne $env:SOURCE_SHA -or
               $manifest.files[0].sha256 -cne $setupManifest.files[0].sha256 -or
               (Get-FileHash -LiteralPath $exe).Hash -ine $manifest.files[0].sha256) { throw 'Portable and installer provenance mismatch' }
@@ -60,6 +62,8 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'mathbank-windows-assets'
           $null = New-Item -ItemType Directory -Path $stage
           Copy-Item -LiteralPath $exe,$setup -Destination $stage
+          if ((Get-FileHash -LiteralPath (Join-Path $stage 'MathBank.exe')).Hash -ine $setupManifest.files[0].sha256 -or
+              (Get-FileHash -LiteralPath (Join-Path $stage $expectedSetup)).Hash -cne (Get-FileHash -LiteralPath $setup).Hash) { throw 'Staged asset mismatch' }
           "asset_dir=$stage" >> $env:GITHUB_ENV
       - uses: actions/upload-artifact@v4
         with:

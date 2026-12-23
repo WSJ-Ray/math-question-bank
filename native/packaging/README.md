@@ -11,6 +11,8 @@
 | Windows x64 | `node native/packaging/installer.mjs windows` | 标准程序目录中的 Inno Setup 6，已用 6.7.1 验证 |
 | Apple Silicon 或 Intel Mac | `node native/packaging/installer.mjs dmg` | 本机架构的 Node、Rust、Xcode 工具链和系统 hdiutil |
 
+Windows 发布流水线使用 `installer.mjs windows --json`：标准输出返回 `installer` 和 `candidate` 两个绝对路径，编译日志走标准错误。便携版取自同一候选的 `portable/MathBank.exe`，不二次编译；安装器仍会校验实际内嵌的 EXE。
+
 Windows 安装向导仅安装当前用户的主程序，提供开始菜单入口和可选桌面快捷方式。选择不存在的新目录。相同构建已登记或路径已占用时会拒绝安装。无参数首开在程序旁创建 `MathBank-data`，卸载保留其中的数据。安装器不会下载 WebView2 或启动主程序。构建脚本会执行刚生成的安装器的 `/VerifyMathBank` 模式，只将内置程序提取到临时目录并核对 SHA-256，然后在进入安装前退出。这个步骤不覆盖安装、卸载或真实系统的运行验收。
 
 Mac 脚本每次只生成当前 CPU 对应的单架构压缩 DMG，含 `MathBank.app` 和 `Applications` 链接。脚本用 `hdiutil verify` 检查镜像，再只读挂载，核对文件列表、摘要、执行位与链接，然后卸载本次挂载。请分别在两种架构的 Mac 上实测。不要覆盖现有应用或绕过系统保护。
