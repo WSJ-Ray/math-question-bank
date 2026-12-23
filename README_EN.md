@@ -47,6 +47,8 @@ In PowerShell, print the entry for your client:
 
 Add only the MathBank entry to the client; do not replace its existing configuration. The generator prints instructions without changing client settings. For manual setup, set the command to the absolute path of the EXE. Pass two separate arguments: `mcp` and the absolute path of the registered library. Other supported configuration formats are `claude-code`, `claude-desktop` and `workbuddy`.
 
+You can also open **System Settings → MCP Settings** in the desktop app and copy the generated entry into your client manually; MathBank does not change your client settings.
+
 MCP exposes 13 read-only tools and 5 prompt templates. It cannot write to the library on the assistant’s behalf. Tool results can include question text and permitted illustrations; a client that uses a cloud model may send those results to its provider. See the [native MCP configuration and permissions](native/crates/cli/README.md#原生-mcp只读候选).
 
 ### Build from current source

@@ -47,6 +47,8 @@ LAB="$HOME/MathBank-Lab-$(date +%Y%m%d%H%M%S)"
 
 把输出的 MathBank 条目添加到客户端，不要覆盖已有配置。生成器只打印，不会修改客户端设置。手动填写时，命令是 EXE 的绝对路径，两个参数分别是 `mcp` 和已登记题库的绝对路径。另支持 `claude-code`、`claude-desktop` 和 `workbuddy`。
 
+也可以在桌面打开「系统设置 → MCP 设置」，生成后手动复制配置到客户端；MathBank 不会自动修改客户端设置。
+
 MCP 提供 13 个只读工具和 5 个提示模板，不能替助手写入题库。工具可以读取题文及获准的配图；若客户端使用云端模型，返回的内容可能发给模型提供商。见[原生 MCP 配置和权限](native/crates/cli/README.md#原生-mcp只读候选)。
 
 ### 从当前源码构建
