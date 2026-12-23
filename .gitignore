@@ -56,7 +56,9 @@ scratch/
 # 6. 忽略操作系统临时文件与 IDE 配置文件
 .DS_Store
 .localized
-.vscode/
+**/.vscode/*
+!/.vscode/launch.json
+!/.vscode/tasks.json
 .idea/
 *.suo
 *.ntvs*

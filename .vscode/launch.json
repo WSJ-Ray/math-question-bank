@@ -1,0 +1,35 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "MathBank: Windows 桌面调试",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/native/target/debug/mathbank-desktop.exe",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "preLaunchTask": "MathBank: build desktop (debug)"
+        },
+        {
+            "name": "MathBank: Windows MCP 调试（只读）",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/native/target/debug/mathbank-desktop.exe",
+            "args": [
+                "mcp",
+                "${input:mathbankRegisteredLibrary}"
+            ],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "preLaunchTask": "MathBank: build desktop (debug)"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "mathbankRegisteredLibrary",
+            "type": "promptString",
+            "description": "输入已登记的测试题库绝对路径"
+        }
+    ]
+}

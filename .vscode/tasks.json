@@ -1,0 +1,27 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "MathBank: build desktop (debug)",
+            "type": "process",
+            "command": "cargo",
+            "args": [
+                "build",
+                "--locked",
+                "--manifest-path",
+                "${workspaceFolder}/native/Cargo.toml",
+                "--target-dir",
+                "${workspaceFolder}/native/target",
+                "-p",
+                "mathbank-desktop",
+                "--bin",
+                "mathbank-desktop"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "group": "build"
+        }
+    ]
+}
