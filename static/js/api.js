@@ -1630,6 +1630,7 @@
         }
 
         function closeSettingsModal() {
+            if (activeSettingsTab === 'mcp') window.MathBankMcpSettings?.leave();
             const modal = document.getElementById('settingsModal');
             window.MathBankModal.close(modal);
             document.body.classList.remove('modal-active');
@@ -1730,7 +1731,7 @@
         function saveSettings(e) {
             e.preventDefault();
             // Enter in the sharing controls must not submit unrelated settings.
-            if (activeSettingsTab === 'transfer') return;
+            if (activeSettingsTab === 'transfer' || activeSettingsTab === 'mcp') return;
             const key = document.getElementById('settingsDeepseekKey').value;
             const siliconflowKey = document.getElementById('settingsSiliconflowKey').value;
             const aliBailianKey = document.getElementById('settingsAliBailianKey').value;
@@ -2851,26 +2852,30 @@
         // Settings tab switcher
         let activeSettingsTab = 'api';
         window.switchSettingsTab = function(tabName) {
+            if (tabName === 'mcp' && !window.MathBankMcpSettings) tabName = 'api';
+            if (activeSettingsTab === 'mcp') window.MathBankMcpSettings?.leave();
             activeSettingsTab = tabName;
             const btnApi = document.getElementById('btn-settings-api');
             const btnMeta = document.getElementById('btn-settings-metadata');
             const btnTransfer = document.getElementById('btn-settings-transfer');
+            const btnMcp = document.getElementById('btn-settings-mcp');
             const btnAbout = document.getElementById('btn-settings-about');
             const tabApi = document.getElementById('settings-tab-api');
             const tabMeta = document.getElementById('settings-tab-metadata');
             const tabTransfer = document.getElementById('settings-tab-transfer');
+            const tabMcp = document.getElementById('settings-tab-mcp');
             const tabAbout = document.getElementById('settings-tab-about');
             const btnSave = document.getElementById('btnSettingsSave');
             
             // Reset all buttons
-            [btnApi, btnMeta, btnTransfer, btnAbout].forEach(b => {
+            [btnApi, btnMeta, btnTransfer, btnMcp, btnAbout].forEach(b => {
                 if (b) {
                     b.classList.remove('border-brand-500', 'text-brand-600');
                     b.classList.add('border-transparent', 'text-slate-500');
                 }
             });
             // Hide all tabs
-            [tabApi, tabMeta, tabTransfer, tabAbout].forEach(t => {
+            [tabApi, tabMeta, tabTransfer, tabMcp, tabAbout].forEach(t => {
                 if (t) t.classList.add('hidden');
             });
             
@@ -2903,6 +2908,12 @@
                 populateLibraryExportLocations();
                 if (document.getElementById('libraryExportMoreFilters').open) prepareLibraryExportFilters();
                 if (!libraryExportSelection.ready && !libraryExportSelection.loading) loadLibraryExportPage();
+            } else if (tabName === 'mcp') {
+                btnMcp.classList.add('border-brand-500', 'text-brand-600');
+                btnMcp.classList.remove('border-transparent', 'text-slate-500');
+                tabMcp.classList.remove('hidden');
+                if (btnSave) btnSave.classList.add('hidden');
+                window.MathBankMcpSettings.open();
             } else if (tabName === 'about') {
                 if (btnAbout) {
                     btnAbout.classList.add('border-brand-500', 'text-brand-600');
