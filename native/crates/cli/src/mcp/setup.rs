@@ -46,6 +46,29 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn settings_preview_is_read_only_and_requires_a_registered_library() {
+        let tmp = tempfile::tempdir().unwrap();
+        let plain = tmp.path().join("未登记");
+        std::fs::create_dir(&plain).unwrap();
+        let unregistered = Project::open(&plain).unwrap();
+        assert!(client_config(&unregistered, OsStr::new("codex")).is_err());
+        assert_eq!(std::fs::read_dir(&plain).unwrap().count(), 0);
+
+        let bank =
+            mathbank_storage::native_library::create(&tmp.path().join("已登记 题库")).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        for client in ["codex", "claude-code", "claude-desktop", "workbuddy"] {
+            let name = OsStr::new(client);
+            assert_eq!(
+                client_config(&bank, name).unwrap(),
+                config(name, &exe, bank.root()).unwrap()
+            );
+        }
+        assert!(client_config(&bank, OsStr::new("unknown")).is_err());
+        assert!(!bank.database().exists());
+    }
+
+    #[test]
     fn configuration_is_only_one_bound_stdio_command() {
         #[cfg(windows)]
         let (exe, bank) = ("C:\\Program Files\\MathBank\\mathbank.exe", "D:\\试用 库");
