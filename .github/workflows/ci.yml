@@ -98,6 +98,14 @@ jobs:
           node native/packaging/candidate.mjs verify $candidate
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "directory=$candidate" >> $env:GITHUB_OUTPUT
+      - name: Exercise MCP through the verified portable desktop EXE
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.directory }}
+        shell: pwsh
+        run: |
+          $desktop = (Resolve-Path -LiteralPath (Join-Path $env:CANDIDATE 'portable\MathBank.exe')).Path
+          node native/validation/mcp_unified_smoke.mjs "$desktop"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Exercise actual isolated native desktop and optional loopback entry
         env:
           CANDIDATE: ${{ steps.candidate.outputs.directory }}
