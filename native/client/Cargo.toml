@@ -22,6 +22,7 @@ mathbank-core.workspace = true
 mathbank-storage.workspace = true
 mathbank-search.workspace = true
 mathbank-api.workspace = true
+mathbank-cli = { path = "../crates/cli" }
 base64 = "0.22"
 tempfile.workspace = true
 dunce = "1"

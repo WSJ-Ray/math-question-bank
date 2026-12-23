@@ -3,7 +3,19 @@
 mod bridge;
 mod window;
 
-fn main() {
+fn main() -> std::process::ExitCode {
+    // A subprocess launched by an MCP client must not initialize Tauri, open
+    // the default library, take a writer lock, or show an error dialog.
+    let mut args = std::env::args_os().skip(1).peekable();
+    if let Some(command) = args.peek() {
+        if command == "mcp" || command == "mcp-config" {
+            #[cfg(all(windows, not(debug_assertions)))]
+            if command == "mcp-config" {
+                attach_config_console_if_detached();
+            }
+            return mathbank_cli::run_embedded_mcp(args);
+        }
+    }
     if let Err(error) = launch() {
         eprintln!("MathBank desktop: {error}");
         #[cfg(all(windows, not(debug_assertions)))]
@@ -14,7 +26,31 @@ fn main() {
                 .set_level(rfd::MessageLevel::Error)
                 .show();
         }
-        std::process::exit(1);
+        return std::process::ExitCode::FAILURE;
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+// A GUI-subsystem executable may get *no* handles when launched interactively
+// from cmd.exe. For the human-readable configuration printer only, reuse the
+// parent's console in that case. Never replace inherited MCP or pipeline I/O.
+#[cfg(all(windows, not(debug_assertions)))]
+fn attach_config_console_if_detached() {
+    use std::os::windows::io::AsRawHandle;
+
+    let handles = [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ];
+    if handles.iter().all(|&h| h.is_null() || h as isize == -1) {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn AttachConsole(process_id: u32) -> i32;
+        }
+        // SAFETY: ATTACH_PARENT_PROCESS is a documented scalar sentinel. No
+        // pointers or ownership transfers are involved; no new console opens.
+        unsafe { AttachConsole(u32::MAX) };
     }
 }
 
