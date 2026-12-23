@@ -293,6 +293,8 @@ fn archive_error(error: mathbank_backup::Failure) -> Error {
     Error::Database
 }
 const TOP_HELP:&str="MathBank 原生工具（隔离试用）\n\n用法：mathbank <命令> [参数]\n  search <绝对题库目录>      兼容旧 Python CLI 的只读检索；用 search --help 查看检索参数\n  serve <绝对隔离库目录>     可选的本机网页服务；用 serve --help 查看参数\n  mcp <绝对隔离库目录>        显式启用只读 MCP 标准输入输出；不监听网络\n  mcp-config <绝对隔离库目录> <客户端>   打印手动设置，不保存配置\n  agent-search / get / assets / knowledge-points / capabilities   Agent 只读 JSON\n  inspect / verify-db / migrate-copy    检查或迁移为独立副本\n  backup / verify-backup / restore-copy   备份与独立副本恢复\n  share-export / share-import / share-inspect / derive / external   隔离维护\n";
+pub use mcp::setup::client_config as mcp_client_config;
+
 /// Start only the two headless MCP modes. The first argument is the subcommand,
 /// not argv[0]. No desktop initialization, network listener or writer runs here.
 pub fn run_embedded_mcp(mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
@@ -313,10 +315,16 @@ pub fn run_embedded_mcp(mut args: impl Iterator<Item = std::ffi::OsString>) -> E
             return Err(Error::Config);
         }
         let root = Project::open(&root_path)?;
-        mathbank_storage::native_library::verify(&root).map_err(|_| Error::InvalidRoot)?;
         match client {
-            Some(client) => mcp::setup::print(&root, &client),
-            None => mcp::run(&root, io::stdin().lock(), io::stdout().lock()).map_err(Error::from),
+            Some(client) => {
+                let text = mcp_client_config(&root, &client)?;
+                writeln!(io::stdout().lock(), "{text}")?;
+                Ok(())
+            }
+            None => {
+                mathbank_storage::native_library::verify(&root).map_err(|_| Error::InvalidRoot)?;
+                mcp::run(&root, io::stdin().lock(), io::stdout().lock()).map_err(Error::from)
+            }
         }
     })();
     exit_status(result)

@@ -98,6 +98,24 @@ async fn request(
         .map_err(String::from)
 }
 
+/// Only the local main window may request its current library's configuration.
+/// The UI cannot supply an executable path, library path or output filename.
+#[tauri::command]
+async fn mcp_client_config(
+    window: WebviewWindow,
+    state: State<'_, Service>,
+    client: String,
+) -> Result<String, String> {
+    check(&window)?;
+    let root = state.root().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        mathbank_cli::mcp_client_config(&root, std::ffi::OsStr::new(&client))
+            .map_err(|_| "无法为当前题库生成此客户端的 MCP 配置。".to_owned())
+    })
+    .await
+    .map_err(|_| "MCP 配置生成失败。".to_owned())?
+}
+
 #[tauri::command]
 async fn share_mcp_cart(
     window: WebviewWindow,
@@ -433,6 +451,7 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
         .manage(ExportFolder::default())
         .invoke_handler(tauri::generate_handler![
             request,
+            mcp_client_config,
             share_mcp_cart,
             manage_mcp_carts,
             save_export,

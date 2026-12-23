@@ -33,15 +33,11 @@ fn config(client: &OsStr, exe: &Path, root: &Path) -> Result<String, Error> {
         .map_err(|_| Error::Config)
 }
 
-pub(crate) fn print(root: &Project, client: &OsStr) -> Result<(), Error> {
-    use std::io::{self, Write};
-    let exe = std::env::current_exe()?;
-    writeln!(
-        io::stdout().lock(),
-        "{}",
-        config(client, &exe, root.root())?
-    )?;
-    Ok(())
+/// Render a manual client configuration without writing files, launching a
+/// client or taking the library's writer lock. CLI and desktop share this path.
+pub fn client_config(root: &Project, client: &OsStr) -> Result<String, Error> {
+    mathbank_storage::native_library::verify(root).map_err(|_| Error::InvalidRoot)?;
+    config(client, &std::env::current_exe()?, root.root())
 }
 
 #[cfg(test)]
