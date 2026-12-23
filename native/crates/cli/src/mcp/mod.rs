@@ -73,9 +73,7 @@ impl Session {
         if v["jsonrpc"] != "2.0" || method.is_none() {
             return Some(error(Value::Null, -32600, "Invalid request"));
         }
-        if v.get("id").is_none() {
-            return None;
-        }
+        v.get("id")?;
         if !id.is_string() && !id.is_i64() && !id.is_u64() {
             return Some(error(Value::Null, -32600, "Invalid request id"));
         }
