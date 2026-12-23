@@ -35,6 +35,20 @@ LAB="$HOME/MathBank-Lab-$(date +%Y%m%d%H%M%S)"
 
 不要把 `--library` 指向正式目录、替换旧程序，或手工添加标记绕过保护。若没有启动窗口，先核对路径、目标架构及系统 WebView，再用隔离路径追加 `--check` 查看启动检查；不要切回历史启动器来打开同一目录。
 
+### 让本机助手读取题库（Windows）
+
+使用同一个 `MathBank.exe`：双击打开桌面；MCP 客户端用 `mcp` 参数启动它时，只通过标准输入输出通信，不打开桌面或监听端口。使用上面已登记的题库，无需另装命令行版。
+
+在 PowerShell 中生成对应客户端的一条配置：
+
+```powershell
+& $Exe mcp-config $Lab codex | Out-Host
+```
+
+把输出的 MathBank 条目添加到客户端，不要覆盖已有配置。生成器只打印，不会修改客户端设置。手动填写时，命令是 EXE 的绝对路径，两个参数分别是 `mcp` 和已登记题库的绝对路径。另支持 `claude-code`、`claude-desktop` 和 `workbuddy`。
+
+MCP 提供 13 个只读工具和 5 个提示模板，不能替助手写入题库。工具可以读取题文及获准的配图；若客户端使用云端模型，返回的内容可能发给模型提供商。见[原生 MCP 配置和权限](native/crates/cli/README.md#原生-mcp只读候选)。
+
 ### 从当前源码构建
 
 在仓库根目录运行。准备本机 Rust 工具链及对应平台的编译依赖（Windows MSVC/SDK、macOS Xcode 工具链）；桌面使用系统 WebView2 或 WebKit。源码构建及包装不需要 Python 或 pip；Node.js 只用于包装和部分开发检查，不是桌面运行时。

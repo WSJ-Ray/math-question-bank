@@ -1,6 +1,6 @@
 # 原生 MathBank CLI（隔离试用）
 
-从工作区根目录编译：
+Windows 桌面版已包含 MCP。只有使用本页的独立命令行工具（如 `search`、`serve`）时，才需要从工作区根目录另行构建 CLI：
 
     cargo build --locked --release --manifest-path native/Cargo.toml -p mathbank-cli --bin mathbank
 
@@ -22,13 +22,13 @@ macOS 用原生编译生成的 `native/target/release/mathbank`，不加 `.exe`�
 
 ### 原生 MCP（只读候选）
 
-把已构建的原生 CLI 配为本机 MCP 客户端的 stdio 命令，参数分别为 `mcp` 和你选定的**现有隔离题库绝对路径**。不要使用 shell 命令串。以支持 JSON 配置的客户端为例，路径须替换为实际值：
+Windows 使用同一个桌面 `MathBank.exe`，不用下载另一个程序。把它的绝对路径填入本机 MCP 客户端的 stdio 命令，参数分别为 `mcp` 和你选定的**已登记隔离题库的绝对路径**。不要使用 shell 命令串。以 Claude Desktop 的 JSON 格式为例，路径须替换为实际值：
 
 ```json
-{"mcpServers":{"mathbank":{"command":"C:\\MathBank\\native\\mathbank.exe","args":["mcp","D:\\MathBank-Lab"]}}}
+{"mcpServers":{"mathbank":{"command":"C:\\MathBank\\portable\\MathBank.exe","args":["mcp","D:\\MathBank-Lab"]}}}
 ```
 
-可用 `mathbank mcp-config <现有隔离题库绝对路径> <客户端>` 打印配置，客户端可选 `codex`、`claude-code`、`claude-desktop` 或 `workbuddy`。把输出中 MathBank 的单条配置合并到自己选定的客户端，不要用它覆盖整个配置。该命令不启动客户端或服务、不读取现有客户端配置，也不写任何文件。两条 MCP 命令均拒绝没有原生题库标记的普通目录。
+也可以在 PowerShell 运行 `& 'C:\MathBank\portable\MathBank.exe' mcp-config 'D:\MathBank-Lab' codex | Out-Host`，打印绑定当前 EXE 和所选题库的配置。最后一个参数可选 `codex`、`claude-code`、`claude-desktop` 或 `workbuddy`。把输出中 MathBank 的单条配置合并到自己选定的客户端，不要用它覆盖整个配置。该命令不启动客户端或服务、不读取现有客户端配置，也不写任何文件。两条 MCP 命令均拒绝没有原生题库标记的普通目录。若需新的测试库，请先用桌面的 `--new-library` 指定一个尚不存在的绝对目录；不要手工添加标记。已有独立 CLI 的用户仍可继续使用它的 `mcp` 和 `mcp-config` 命令。
 
 服务不监听网络，不调用模型，不创建或迁移题库。使用远程模型的客户端可能把工具结果发给其服务商，请先确认你允许分享的题文和配图范围。先通过 `tools/list` 查看当前工具，`prompts/list` 查看五个上游模板。五个模板是文本，不代表其中提到的每项操作都已实现。
 

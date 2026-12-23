@@ -35,6 +35,20 @@ LAB="$HOME/MathBank-Lab-$(date +%Y%m%d%H%M%S)"
 
 Do not point `--library` at a production library, overwrite the old installation, or add markers by hand. If the window does not open, check the path, architecture and system WebView. Use `--check` with an isolated path to see startup checks without opening a window. Do not switch to a historical launcher for the same library.
 
+### Connect a local assistant to a library (Windows)
+
+Use the same `MathBank.exe` for both modes. Double-click it to open the desktop. An MCP client starts it with `mcp` to communicate over standard input and output, without opening a window or listening on a port. Use the registered library from the example above; no separate CLI is required.
+
+In PowerShell, print the entry for your client:
+
+```powershell
+& $Exe mcp-config $Lab codex | Out-Host
+```
+
+Add only the MathBank entry to the client; do not replace its existing configuration. The generator prints instructions without changing client settings. For manual setup, set the command to the absolute path of the EXE. Pass two separate arguments: `mcp` and the absolute path of the registered library. Other supported configuration formats are `claude-code`, `claude-desktop` and `workbuddy`.
+
+MCP exposes 13 read-only tools and 5 prompt templates. It cannot write to the library on the assistant’s behalf. Tool results can include question text and permitted illustrations; a client that uses a cloud model may send those results to its provider. See the [native MCP configuration and permissions](native/crates/cli/README.md#原生-mcp只读候选).
+
 ### Build from current source
 
 Run from the repository root. Prepare a native Rust toolchain and the platform's build dependencies (MSVC/SDK on Windows, Xcode tools on macOS). The desktop uses system WebView2 or WebKit. Python and pip are not needed. Node.js is only for packaging and some development checks, not the desktop runtime.
