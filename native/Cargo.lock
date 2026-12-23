@@ -2448,6 +2448,7 @@ dependencies = [
  "base64 0.22.1",
  "dunce",
  "mathbank-api",
+ "mathbank-cli",
  "mathbank-core",
  "mathbank-search",
  "mathbank-storage",
