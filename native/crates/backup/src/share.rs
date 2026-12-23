@@ -402,7 +402,7 @@ fn generate(
         item["path"] = path.as_str().into();
     }
     let encoded = serde_json::to_vec(
-        &json!({"format":FORMAT,"format_version":1,"exported_by":"3.1.1",
+        &json!({"format":FORMAT,"format_version":1,"exported_by":"3.2.0",
         "active_version_code":version,"content_sources_included":true,"question_count":ids.len(),
         "image_count":paths.len(),"files":items}),
     )?;

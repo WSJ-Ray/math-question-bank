@@ -25,7 +25,7 @@ window.addEventListener('load', async () => {
         assert(window.MathBankClient?.desktop && window.PaperStore && window.katex);
         step('health');
         const [health, version] = await Promise.all([api('/healthz'),api('/api/version')]);
-        assert(health.ready && version.current_version === '3.1.1');
+        assert(health.ready && version.current_version === '3.2.0');
         assert((await api('/api/desktop/busy')).busy === false);
         step('image');
         const picture = new Image();

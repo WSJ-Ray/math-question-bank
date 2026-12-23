@@ -118,7 +118,7 @@ mod tests {
     fn compares_versions_and_builds_the_link_from_the_configured_repo() {
         for (tag, newer) in [
             ("v3.11.0", true),
-            ("v3.1.1+build.2", false),
+            ("v3.2.0+build.2", false),
             ("3.0.9", false),
         ] {
             let fixture = json!({"tag_name":tag, "draft":false, "prerelease":false,

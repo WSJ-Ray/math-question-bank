@@ -13,7 +13,7 @@ use uuid::Uuid;
 mod updates;
 pub use updates::is_project_link;
 
-pub const VERSION: &str = "3.1.1"; // Same visible version as the source transition tool.
+pub const VERSION: &str = "3.2.0";
 pub const REPO: &str = "WSJ-Ray/math-question-bank";
 pub const UPDATE_CHECK_PATH: &str = "/api/version/check-update";
 pub const BODY_LIMIT: usize = 64 * 1024 * 1024;

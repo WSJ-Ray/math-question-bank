@@ -230,7 +230,7 @@ pub fn create(project: &Project, destination: &Path, allow_missing: bool) -> Res
     drop(db);
     let (info, refs) = inspect_database(&tmp, true)?;
     ensure(refs.len() < MAX_FILES)?;
-    let mut manifest = json!({"format":"mathbank-full-backup","format_version":2,"app_version":"3.1.1",
+    let mut manifest = json!({"format":"mathbank-full-backup","format_version":2,"app_version":"3.2.0",
         "created_at":chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros,true),
         "database":info,"upload_file_count":0,"metadata_included":false,"content_sources_included":true,
         "secrets_included":false,"files":{}});

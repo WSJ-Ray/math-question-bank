@@ -1,0 +1,140 @@
+name: Native release packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full main commit SHA to package
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: stable
+  CARGO_INCREMENTAL: "0"
+  SOURCE_SHA: ${{ inputs.source_sha }}
+
+jobs:
+  windows:
+    name: Windows x64 portable EXE and installer
+    if: github.repository == 'WSJ-Ray/math-question-bank' && github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build and exercise the Windows release files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA -or $env:GITHUB_SHA -cne $env:SOURCE_SHA) { throw 'Unexpected source commit' }
+          $target = 'x86_64-pc-windows-msvc'
+          rustup toolchain install stable --profile minimal --no-self-update
+          if ((rustc -vV) -notcontains "host: $target") { throw 'Unexpected Rust host' }
+          node .github/workflows/source-guard.mjs
+          cargo fetch --locked --manifest-path native/Cargo.toml --target $target
+          $setup = node native/packaging/installer.mjs windows | Select-Object -Last 1
+          $lab = node native/packaging/candidate.mjs build --target $target
+          $manifest = node native/packaging/candidate.mjs verify "$lab" | ConvertFrom-Json
+          $setupManifest = Get-Content -Raw -LiteralPath (Join-Path (Split-Path $setup) 'CANDIDATE-MANIFEST.json') | ConvertFrom-Json
+          $exe = Join-Path $lab 'portable/MathBank.exe'
+          if ($manifest.source.dirty -or $setupManifest.source.dirty -or
+              $manifest.source.git_head -cne $env:SOURCE_SHA -or $setupManifest.source.git_head -cne $env:SOURCE_SHA -or
+              $manifest.files[0].sha256 -cne $setupManifest.files[0].sha256 -or
+              (Get-FileHash -LiteralPath $exe).Hash -ine $manifest.files[0].sha256) { throw 'Portable and installer provenance mismatch' }
+          node native/validation/mcp_unified_smoke.mjs "$exe"
+          node native/validation/no_python_windows_smoke.mjs "$lab"
+          $null = node native/packaging/candidate.mjs verify "$lab"
+          $expectedSetup = 'MathBank-' + $manifest.official_app_version + '-Windows-x64-Setup.exe'
+          if ((Split-Path $setup -Leaf) -cne $expectedSetup) { throw 'Unexpected setup name' }
+          $sums = Get-Content -LiteralPath (Join-Path (Split-Path $setup) 'SHA256SUMS.txt')
+          $sum = (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant() + '  ' + $expectedSetup
+          if ($sums -cnotcontains $sum) { throw 'Installer checksum mismatch' }
+          $stage = Join-Path $env:RUNNER_TEMP 'mathbank-windows-assets'
+          $null = New-Item -ItemType Directory -Path $stage
+          Copy-Item -LiteralPath $exe,$setup -Destination $stage
+          "asset_dir=$stage" >> $env:GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mathbank-release-windows-x64
+          path: ${{ env.asset_dir }}/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+
+  macos:
+    name: macOS native DMG / ${{ matrix.suffix }}
+    if: github.repository == 'WSJ-Ray/math-question-bank' && github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            target: aarch64-apple-darwin
+            suffix: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+            target: x86_64-apple-darwin
+            suffix: x64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build, mount and exercise the native disk image
+        id: package
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          EXPECTED_TARGET: ${{ matrix.target }}
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$GITHUB_SHA" = "$SOURCE_SHA"
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustc -vV | grep -Fx "host: $EXPECTED_TARGET"
+          node .github/workflows/source-guard.mjs
+          cargo fetch --locked --manifest-path native/Cargo.toml --target "$EXPECTED_TARGET"
+          image="$(node native/packaging/installer.mjs dmg | tail -n 1)"
+          case "$image" in "$PWD"/Release_Output/*) ;; *) exit 1 ;; esac
+          output="$(dirname "$image")"
+          manifest="$output/CANDIDATE-MANIFEST.json"
+          jq -e --arg sha "$SOURCE_SHA" --arg target "$EXPECTED_TARGET" \
+            '.source.git_head == $sha and .source.dirty == false and .target == $target' "$manifest"
+          version="$(jq -er '.official_app_version' "$manifest")"
+          test "$(basename "$image")" = "MathBank-$version-macOS-$SUFFIX.dmg"
+          (cd "$output" && shasum -a 256 -c SHA256SUMS.txt)
+          cargo build --offline --locked --manifest-path native/Cargo.toml -p mathbank-cli --bin mathbank
+          volume="$(mktemp -d "$RUNNER_TEMP/mathbank-volume-XXXXXX")"
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$volume" "$image"
+          trap 'hdiutil detach "$volume"' EXIT
+          executable="$volume/MathBank.app/Contents/MacOS/MathBank"
+          plutil -lint "$volume/MathBank.app/Contents/Info.plist"
+          test "$(lipo -archs "$executable")" = "$EXPECTED_ARCH"
+          node .github/workflows/native-entry-smoke.mjs "$executable" native/target/debug/mathbank
+          hdiutil detach "$volume"
+          trap - EXIT
+          (cd "$output" && shasum -a 256 -c SHA256SUMS.txt)
+          printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mathbank-release-macos-${{ matrix.suffix }}
+          path: ${{ steps.package.outputs.image }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
