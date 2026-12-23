@@ -54,3 +54,7 @@ node native/packaging/candidate.mjs inspect-binary --target <目标> <可执行�
 - 各在当前最低支持版本及一款最新版本的 **Apple Silicon / Intel** 实机或原生架构 VM 验证。静态样例和 Windows 的 Rust Darwin target 不能代替 macOS SDK、dyld 或 WebKit 实测。构建结果为单架构 `.app`，不宣称 Universal。分别验 `file`、`otool -L`、`plutil -lint` 与入口执行位。
 - 将 `.app` 复制到中文空格临时位置，使用单独验收 OS 账号及 `--new-library` 路径。实际从 Finder 打开，证实遇到缺数据时只创建当前标识下的目录，不访问旧题库；重开、图片/数学预览、保存权限、独立用户目录及真实进程树都要逐项核对。未签名候选只允许在获批准的测试环境运行，不指导用户绕过 Gatekeeper。
 - 签名、公证、staple、Gatekeeper、最终发行文件白名单/哈希、旧用户迁移和 clean install 都是后续独立发布门。本次未执行、不借实验通过暗示已发布。
+
+### 3.2.1 补丁发布验收
+
+Windows 安装包与便携 EXE 在本机同一干净提交构建；便携 EXE 直接取自安装器验证过的 candidate。使用官方 3.2.0 便携 EXE 及新 candidate 执行 `node native/packaging/windows-upgrade-smoke.mjs --fixture <旧 EXE> <新 EXE>`。本机验收仅编译随机隔离安装标识与临时目录，不接触正式安装登记或题库。还应执行 `mcp_unified_smoke.mjs` 和 `no_python_windows_smoke.mjs`。发布工作流仅在两种原生 macOS 架构上生成和验证 DMG。四个发布附件来自同一提交，发布前汇总 SHA-256。

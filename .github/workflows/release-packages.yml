@@ -17,68 +17,7 @@ env:
   SOURCE_SHA: ${{ inputs.source_sha }}
 
 jobs:
-  windows:
-    name: Windows x64 portable EXE and installer
-    if: github.repository == 'WSJ-Ray/math-question-bank' && github.ref == 'refs/heads/main'
-    runs-on: windows-2022
-    timeout-minutes: 65
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Build and exercise the Windows release files
-        env:
-          MATHBANK_RUNNER_TYPE: ${{ runner.environment }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA -or $env:GITHUB_SHA -cne $env:SOURCE_SHA) { throw 'Unexpected source commit' }
-          $target = 'x86_64-pc-windows-msvc'
-          rustup toolchain install stable --profile minimal --no-self-update
-          if ((rustc -vV) -notcontains "host: $target") { throw 'Unexpected Rust host' }
-          node .github/workflows/source-guard.mjs
-          cargo fetch --locked --manifest-path native/Cargo.toml --target $target
-          $result = node native/packaging/installer.mjs windows --json | ConvertFrom-Json
-          $setup = $result.installer
-          $lab = $result.candidate
-          $manifest = node native/packaging/candidate.mjs verify "$lab" | ConvertFrom-Json
-          $setupManifest = Get-Content -Raw -LiteralPath (Join-Path (Split-Path $setup) 'CANDIDATE-MANIFEST.json') | ConvertFrom-Json
-          $exe = Join-Path $lab 'portable/MathBank.exe'
-          if ($manifest.target -cne $target -or $setupManifest.target -cne $target -or
-              $manifest.source.dirty -or $setupManifest.source.dirty -or
-              $manifest.source.git_head -cne $env:SOURCE_SHA -or $setupManifest.source.git_head -cne $env:SOURCE_SHA -or
-              $manifest.files[0].sha256 -cne $setupManifest.files[0].sha256 -or
-              (Get-FileHash -LiteralPath $exe).Hash -ine $manifest.files[0].sha256) { throw 'Portable and installer provenance mismatch' }
-          # This job runs in a disposable user profile. Never exercise release AppIds on a developer desktop.
-          $baseline = Join-Path $env:RUNNER_TEMP 'MathBank-3.2.0-Windows-x64-Setup.exe'
-          Invoke-WebRequest -Uri 'https://github.com/WSJ-Ray/math-question-bank/releases/download/v3.2.0/MathBank-3.2.0-Windows-x64-Setup.exe' -OutFile $baseline
-          node native/packaging/windows-upgrade-smoke.mjs --hosted "$baseline" "$setup" "$exe"
-          node native/validation/mcp_unified_smoke.mjs "$exe"
-          node native/validation/no_python_windows_smoke.mjs "$lab"
-          $null = node native/packaging/candidate.mjs verify "$lab"
-          $expectedSetup = 'MathBank-' + $manifest.official_app_version + '-Windows-x64-Setup.exe'
-          if ((Split-Path $setup -Leaf) -cne $expectedSetup) { throw 'Unexpected setup name' }
-          $sums = Get-Content -LiteralPath (Join-Path (Split-Path $setup) 'SHA256SUMS.txt')
-          $sum = (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant() + '  ' + $expectedSetup
-          if ($sums -cnotcontains $sum) { throw 'Installer checksum mismatch' }
-          $stage = Join-Path $env:RUNNER_TEMP 'mathbank-windows-assets'
-          $null = New-Item -ItemType Directory -Path $stage
-          Copy-Item -LiteralPath $exe,$setup -Destination $stage
-          if ((Get-FileHash -LiteralPath (Join-Path $stage 'MathBank.exe')).Hash -ine $setupManifest.files[0].sha256 -or
-              (Get-FileHash -LiteralPath (Join-Path $stage $expectedSetup)).Hash -cne (Get-FileHash -LiteralPath $setup).Hash) { throw 'Staged asset mismatch' }
-          "asset_dir=$stage" >> $env:GITHUB_ENV
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mathbank-release-windows-x64
-          path: ${{ env.asset_dir }}/*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 5
-
+  # Windows release assets are built and exercised locally; this workflow starts macOS only.
   macos:
     name: macOS native DMG / ${{ matrix.suffix }}
     if: github.repository == 'WSJ-Ray/math-question-bank' && github.ref == 'refs/heads/main'
