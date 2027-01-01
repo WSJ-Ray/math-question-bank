@@ -6,6 +6,12 @@ MathBank helps secondary-school math teachers collect, review, classify and find
 
 **Current `main` uses Rust and Tauri. The Python launchers are gone, and the native app does not claim or migrate old libraries automatically.** These are isolated candidates, not a signed release, full cross-platform qualification or a drop-in replacement for every legacy workflow. See [Historical Python material](#historical-python-material) for the old documentation and tools.
 
+<a href="https://raw.githubusercontent.com/WSJ-Ray/math-question-bank/main/.github/media/MathBank-Rust-Performance.mp4"><img src=".github/media/MathBank-Rust-Performance.jpg" width="560" alt="Open the MathBank Rust desktop benchmark and workflow video"></a>
+
+[Rust desktop benchmarks and demo (50 seconds, MP4, in Chinese)](https://raw.githubusercontent.com/WSJ-Ray/math-question-bank/main/.github/media/MathBank-Rust-Performance.mp4)
+
+See how long the Python and Rust versions take to fingerprint 10,000 synthetic questions and find duplicates in a batch of 500. The second half shows how to preview formulas, find questions and build an exam.
+
 ## Quick start
 
 ### Run an existing native candidate

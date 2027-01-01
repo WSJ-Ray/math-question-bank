@@ -6,6 +6,12 @@ MathBank 面向中学数学教师。可以在本机收录、校对、分类和�
 
 **当前 `main` 使用 Rust / Tauri 桌面，不提供 Python 启动入口，也不自动接管或迁移旧题库。** 当前构建是隔离候选，不等于签名发行、全平台验收或对历史工作流的全面替换。旧版资料和复验入口见[历史说明](#历史-python-资料)。
 
+<a href="https://raw.githubusercontent.com/WSJ-Ray/math-question-bank/main/.github/media/MathBank-Rust-Performance.mp4"><img src=".github/media/MathBank-Rust-Performance.jpg" width="560" alt="打开 MathBank Rust 桌面版性能实测与操作演示视频"></a>
+
+[Rust 桌面版性能实测与操作演示（50 秒，MP4）](https://raw.githubusercontent.com/WSJ-Ray/math-question-bank/main/.github/media/MathBank-Rust-Performance.mp4)
+
+视频对比了 Python 版和 Rust 版为 1 万道合成题计算指纹、对 500 道合成题进行批内查重的耗时。后半段演示公式预览、检索和组卷。
+
 ## 快速开始
 
 ### 运行现成的原生候选
