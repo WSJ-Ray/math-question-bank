@@ -320,6 +320,10 @@ mod tests {
             call("get_paper", json!({"paper_id":1}))["items"][0]["score"],
             5
         );
+        assert_eq!(
+            call("get_paper", json!({"paper_id":1}))["items"][0]["paper_number"],
+            1
+        );
         let db = rusqlite::Connection::open(p.database()).unwrap();
         assert_eq!(
             db.query_row("SELECT sum(usage_count) FROM questions", [], |r| r

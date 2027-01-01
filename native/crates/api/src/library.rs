@@ -90,6 +90,8 @@ fn stats(c: &Connection) -> Result<Value> {
 #[derive(Clone)]
 pub struct Library {
     project: Project,
+    // Stop the index reader before releasing the last writer's OS lock.
+    search: Arc<Mutex<mathbank_search::reader::SearchCache>>,
     writer: Arc<Writer>,
     p7: Arc<p7::Service>,
     policy: Arc<mathbank_core::config::Policy>,
@@ -175,6 +177,7 @@ impl Library {
             p7: Arc::new(p7::Service::open(&project, &policy)?),
             project,
             writer: Arc::new(writer),
+            search: Default::default(),
             policy: Arc::new(policy),
             lifecycle: Default::default(),
             transfers: Default::default(),
@@ -186,6 +189,16 @@ impl Library {
         })?;
         let _ = service.clean_tasks();
         Ok(service)
+    }
+    pub(crate) fn automatic_backup(&self) -> Result<Option<Value>> {
+        let _gate = match self.lifecycle.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::sync::TryLockError::Poisoned(_)) => return Err(invalid()),
+        };
+        mathbank_backup::automatic::scheduled(&self.writer)
+            .map(Some)
+            .map_err(|_| error(503, "当日备份未完成，已保留现有恢复点"))
     }
     pub fn external_storage(&self, action: mathbank_assets::tiered::Action<'_>) -> Result<Value> {
         let _gate = self.lifecycle.lock().map_err(|_| error(503, "题库忙"))?;
@@ -287,9 +300,15 @@ impl Library {
         if method == "GET"
             || (method == "POST" && route.as_slice() == ["questions", "check-duplicates"])
         {
+            let stamp = (method == "GET" && route.as_slice() == ["questions"])
+                .then(|| self.writer.change_stamp())
+                .flatten();
             let db = ReadOnlyDatabase::open(self.project.database())
                 .map_err(|_| error(503, "题库无法读取"))?;
             let c = db.connection();
+            // Only serve postings known to match this pinned read snapshot.
+            let stamp = stamp.filter(|s| Some(*s) == self.writer.change_stamp());
+            let mut cache = stamp.and_then(|_| self.search.try_lock().ok());
             return match route.as_slice() {
                 ["questions", "check-duplicates"] if method == "POST" => {
                     questions::duplicates::check(c, self, input)
@@ -308,7 +327,7 @@ impl Library {
                 ["papers", _] => papers::detail(c, id()?, active),
                 ["paper", "questions"] => papers::basket(c, url, active),
                 ["questions", _, "associated"] => questions::associated(c, id()?, active),
-                _ => web::request(c, url, active)
+                _ => web::request_cached(c, url, active, cache.as_deref_mut().zip(stamp))
                     .map_err(|_| invalid())?
                     .ok_or_else(missing),
             };
@@ -345,7 +364,7 @@ impl Library {
                 HashSet::new()
             };
         let mut promotions = mathbank_assets::promotion::Promotions::default();
-        let mut result = self.writer.write(|tx| match (method, route.as_slice()) {
+        let result = self.writer.write(|tx| match (method, route.as_slice()) {
             ("POST", ["questions"]) => {
                 questions::save(tx, None, input, active, self, &mut promotions)
             }
@@ -371,19 +390,6 @@ impl Library {
         drop(_lease);
         // Maintenance must never turn a successful commit into a retry.
         let _ = self.retire(candidates, false);
-        if let Some(id) = result["question"]["id"].as_i64() {
-            if let Some(mut q) = ReadOnlyDatabase::open(self.project.database())
-                .ok()
-                .and_then(|db| web::get(db.connection(), id, active).ok().flatten())
-            {
-                q["version_code"] = active.into();
-                q["active_version_code"] = active.into();
-                if let Some(obj) = q.as_object_mut() {
-                    obj.remove("curriculum_mappings");
-                }
-                result["question"] = q;
-            }
-        }
         Ok(result)
     }
 }

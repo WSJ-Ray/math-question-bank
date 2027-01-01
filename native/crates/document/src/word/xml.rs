@@ -1,7 +1,7 @@
 //! Bounded namespace-aware XML tree, with offsets into the untouched XML part.
 use quick_xml::{events::Event, name::ResolveResult, reader::NsReader};
 
-#[derive(PartialEq, Eq, Clone, Copy)]
+#[derive(PartialEq, Eq, Clone, Copy, Hash)]
 pub(super) enum Ns {
     W,
     M,

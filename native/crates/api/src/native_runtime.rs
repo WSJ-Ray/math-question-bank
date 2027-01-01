@@ -9,8 +9,10 @@ use std::sync::{
 };
 use uuid::Uuid;
 
+mod backups;
 #[path = "native_updates.rs"]
 mod updates;
+pub use backups::BackupWorker;
 pub use updates::is_project_link;
 
 pub const VERSION: &str = "3.2.1";
@@ -27,6 +29,7 @@ pub struct Runtime {
     instance_id: Uuid,
     pending: Arc<AtomicUsize>,
     writes: Arc<AtomicUsize>,
+    backup: Arc<std::sync::atomic::AtomicU8>,
 }
 
 pub fn json_reply(status: u16, value: Value) -> transport::Response {
@@ -102,6 +105,7 @@ impl Runtime {
             instance_id: Uuid::new_v4(),
             pending: Default::default(),
             writes: Default::default(),
+            backup: Default::default(),
         })
     }
 
@@ -114,7 +118,9 @@ impl Runtime {
     }
 
     pub fn busy(&self) -> bool {
-        self.writes.load(Ordering::Acquire) > 0 || self.library.transfer_busy()
+        self.writes.load(Ordering::Acquire) > 0
+            || self.library.transfer_busy()
+            || self.backup_running()
     }
 
     pub fn startup(&self, desktop: bool) -> Value {
@@ -178,6 +184,7 @@ impl Runtime {
                 .all(|d| d["exists"] == true);
         checks["journal_fallback"] = json!(checks["journal_mode"] == "delete");
         checks["directories"] = dirs;
+        checks["automatic_backup"] = self.backup_status().into();
         json!({
             "status":if ready {"ready"} else {"not_ready"},"ready":ready,"checks":checks,
             "errors":if ready {json!([])} else {json!(["database or directories unavailable"])},

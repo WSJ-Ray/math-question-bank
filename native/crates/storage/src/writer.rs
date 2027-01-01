@@ -6,6 +6,7 @@ use std::{fs, sync::Mutex, time::Duration};
 
 pub struct Writer {
     connection: Mutex<Connection>,
+    project: Project,
     _lock: RuntimeLock,
 }
 
@@ -66,8 +67,27 @@ impl Writer {
         db.pragma_update(None, "synchronous", "FULL")?;
         Ok(Self {
             connection: Mutex::new(db),
+            project: project.clone(),
             _lock: lock,
         })
+    }
+
+    /// The exact registered project protected by this writer's runtime lock.
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+
+    /// Comparable only on this writer. Include this connection's own writes
+    /// and commits observed from other connections. Never persist this stamp.
+    pub fn change_stamp(&self) -> Option<(u64, i64)> {
+        // A cache check can run with a read transaction already open. Never
+        // wait on a writer that may need this reader to finish before COMMIT.
+        let conn = self.connection.try_lock().ok()?;
+        Some((
+            conn.total_changes(),
+            conn.pragma_query_value(None, "data_version", |r| r.get(0))
+                .ok()?,
+        ))
     }
 
     pub fn write<T, E: From<Failure>>(

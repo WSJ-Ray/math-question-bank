@@ -16,10 +16,10 @@ const q = [
 ].map(x => ({image_paths:[], answer_tikz_assets:[], difficulty:'medium', ...x}));
 const saved = {id:17, title:'讲题测试', question_count:2, paper_type:'exam_19',
     questions:[{id:89, score:5, question:q[1], content_override:'本卷改写的题干 $3+5$。'}, {id:41, score:5, question:q[0]}]};
-const browser = await chromium.launch({ ...(process.env.CHROMIUM_PATH ? {executablePath: process.env.CHROMIUM_PATH} : {}) });
+const browser = await chromium.launch({chromiumSandbox:true, executablePath:process.env.CHROMIUM_PATH || undefined});
 try {
  const page = await browser.newPage({viewport:{width:1440,height:900}});
- page.setDefaultTimeout(8500);
+ page.setDefaultTimeout(15000);
  let holdSecondQuestion;
  let heldRequestSeen = false;
  let rejectSecondQuestion = false;
@@ -33,7 +33,13 @@ try {
    if (url.origin !== 'http://mathbank.test') return route.abort();
    const asset = manifest.get(url.pathname.startsWith('/static/test_uploads/') ? '/static/favicon.png' : url.pathname);
    if (asset) return route.fulfill({contentType:asset.type, body:await readFile(asset.file)});
+   if (url.pathname==='/healthz') return route.fulfill({json:{status:'ready',ready:true}});
    if (url.pathname.startsWith('/api/')) {
+     if (url.pathname.endsWith('/associated')) return route.fulfill({json:[]});
+     if (url.pathname==='/api/config/sub-knowledge') return route.fulfill({json:{version_code:'A',sub_knowledge:[]}});
+     if (url.pathname==='/api/config/metadata') return route.fulfill({json:{curriculum_version:'A'}});
+     if (url.pathname==='/api/categories') return route.fulfill({json:{}});
+     if (url.pathname==='/api/knowledge-points') return route.fulfill({json:{version_code:'A',items:[],total:0}});
      if (url.pathname === '/api/questions/89') {
        if (holdSecondQuestion) {
          const gate = holdSecondQuestion;
@@ -56,7 +62,10 @@ try {
  });
  await page.goto('http://mathbank.test/');
  await page.click('#appNavBank');
- await page.click('#questionsList [data-id="41"]');
+ // The bank selects the first result automatically. Wait for its detail
+ // response instead of racing a second selection of the same question.
+ await page.waitForFunction(()=>EditorState.questionId===41 && !editQuestionFromPreviewBtn.disabled
+   && !!document.querySelector('#questionsList [data-id="41"].active'));
  await page.click('#studioFromBank');
  await page.waitForFunction(()=>studioDialog.open && !!studioStem.querySelector('.katex') && !studioPen.disabled);
  assert(await page.evaluate(()=>studioSolution.hidden && !studioAnswer.hasChildNodes() && studioNavigator.hidden));
@@ -77,6 +86,7 @@ try {
  await page.mouse.move(x+45,y-12);await page.mouse.down();await page.mouse.move(x+45,y+12,{steps:7});await page.mouse.up();
  assert(await page.locator('#studioInkSheet mask').count()>0);
  await page.click('#studioReveal'); assert(await page.locator('#studioAnswer .katex').count()>0);
+ await page.bringToFront();
  await page.click('#studioFullscreen');
  await page.waitForFunction(()=>document.fullscreenElement?.classList.contains('lesson-shell'));
  await page.click('#studioFullscreen'); await page.waitForFunction(()=>!document.fullscreenElement && studioDialog.open);

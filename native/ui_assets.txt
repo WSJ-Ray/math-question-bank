@@ -23,6 +23,7 @@ text/javascript; charset=utf-8	js/dashboard.js
 text/javascript; charset=utf-8	js/document-import-queue.js
 text/javascript; charset=utf-8	js/document-import-session.js
 text/javascript; charset=utf-8	js/editor.js
+text/javascript; charset=utf-8	js/math-render.js
 text/javascript; charset=utf-8	js/import.js
 text/javascript; charset=utf-8	js/ocr.js
 text/javascript; charset=utf-8	js/paper-live-preview.js

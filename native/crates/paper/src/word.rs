@@ -206,14 +206,12 @@ impl Builder<'_> {
                 self.pictures += 1;
                 values.push(picture(p, w * scale, h * scale));
             }
-            Inline::Image(key) => {
-                let (width, path) = key.split_once('|').ok_or_else(|| fail("图片未完成预检"))?;
+            Inline::Image(path, size) => {
+                let (width, height) = size.bounds(cell);
                 let ar = self.ratio.get(path).ok_or_else(|| fail("图片未完成预检"))?;
                 let w = width
-                    .parse::<f64>()
-                    .unwrap_or(6.)
                     .min(if cell { 14. / columns as f64 } else { 15. })
-                    .min(6. * ar);
+                    .min(height * ar);
                 self.pictures += 1;
                 values.push(picture(path, w, w / ar));
             }
@@ -238,9 +236,15 @@ pub(super) fn anchored_space(xml: &str) -> String {
     let blank = |s: &str| s.contains("w:val=\"P9Blank\"");
     let mut cursor = 0;
     let mut consecutive = 0;
+    let mut page_break = false;
     for (idx, m) in spans.iter().enumerate() {
         let s = m.as_str();
         out.push_str(&xml[cursor..m.start()]);
+        if s.contains(r#"w:val="P9PageBreak""#) {
+            page_break = true;
+            cursor = m.end();
+            continue;
+        }
         let mut s = s
             .replace(r#"<w:pStyle w:val="P9Blank"/>"#, "")
             .replace(r#"<w:pStyle w:val="P9Blank" />"#, "");
@@ -264,6 +268,15 @@ pub(super) fn anchored_space(xml: &str) -> String {
             }
         } else if consecutive >= 19 {
             consecutive = 0;
+        }
+        if std::mem::take(&mut page_break) {
+            // Attach the break to the heading/number. An empty break paragraph
+            // could itself spill onto another page after a full sheet.
+            if s.contains("</w:pPr>") {
+                s = s.replacen("</w:pPr>", "<w:pageBreakBefore/></w:pPr>", 1);
+            } else if let Some(end) = s.find('>') {
+                s.insert_str(end + 1, "<w:pPr><w:pageBreakBefore/></w:pPr>");
+            }
         }
         out.push_str(&s);
         cursor = m.end();
@@ -352,6 +365,7 @@ pub fn document(
     let mut number = false;
     for block in &doc.blocks {
         blocks.push(match block{
+            Block::PageBreak=>raw(r#"<w:p><w:pPr><w:pStyle w:val="P9PageBreak"/></w:pPr></w:p>"#),
             Block::Question(_)=>{number=true;continue;},
             Block::Title(s)|Block::Heading(s)=>json!({"t":"Header","c":[if matches!(block,Block::Title(_)){1}else{2},attr(),[{"t":"Str","c":s}]]}),
             Block::Para(items)=>{let p=para(b.items(items,false,1)?);if std::mem::take(&mut number){json!({"t":"Div","c":[["",[],[["custom-style","P9Number"]]],[p]]})}else{p}},
@@ -383,7 +397,7 @@ pub fn document(
     let size = regex::Regex::new(r"<w:pgSz\b[^>]*/>").unwrap();
     let margin = regex::Regex::new(r"<w:pgMar\b[^>]*/>").unwrap();
     let fonts = regex::Regex::new(r#"\sw:eastAsia(?:Theme)?="[^"]*""#).unwrap();
-    let page = r#"<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:bottom="1134" w:left="1134" w:right="1134" w:header="500" w:footer="500" w:gutter="0"/>"#;
+    let page = r#"<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440" w:header="500" w:footer="500" w:gutter="0"/>"#;
     for i in 0..old.len() {
         let mut f = old.by_index(i)?;
         if f.size() > 48 << 20 {
@@ -442,7 +456,7 @@ pub fn document(
                 data = fonts
                     .replace_all(&s, "")
                     .replace("<w:rFonts ", r#"<w:rFonts w:eastAsia="宋体" "#)
-                    .replace("</w:styles>",r#"<w:style w:type="paragraph" w:styleId="P9Title"><w:name w:val="MathBank Title"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="100" w:after="130"/></w:pPr><w:rPr><w:rFonts w:eastAsia="黑体" w:ascii="Times New Roman"/><w:b/><w:color w:val="000000"/><w:sz w:val="36"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="P9Section"><w:name w:val="MathBank Section"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="100" w:after="60"/></w:pPr><w:rPr><w:rFonts w:eastAsia="黑体" w:ascii="Times New Roman"/><w:b/><w:color w:val="000000"/><w:sz w:val="23"/></w:rPr></w:style></w:styles>"#)
+                    .replace("</w:styles>",r#"<w:style w:type="paragraph" w:styleId="P9Title"><w:name w:val="MathBank Title"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="100" w:after="130"/></w:pPr><w:rPr><w:rFonts w:eastAsia="黑体" w:ascii="Times New Roman"/><w:b/><w:color w:val="000000"/><w:sz w:val="36"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="P9Section"><w:name w:val="MathBank Section"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="100" w:after="60"/></w:pPr><w:rPr><w:rFonts w:eastAsia="黑体" w:ascii="Times New Roman"/><w:b/><w:color w:val="000000"/><w:sz w:val="22"/></w:rPr></w:style></w:styles>"#)
                     .into_bytes();
             }
             _ => (),

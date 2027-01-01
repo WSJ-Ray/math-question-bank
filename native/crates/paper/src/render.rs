@@ -38,10 +38,12 @@ impl Stage<'_> {
                 if error.is_some() {
                     return;
                 }
-                if let Inline::Image(key) = item {
-                    let (width, path) = key.split_once('|').unwrap_or(("6", key));
+                if let Inline::Image(path, size) = item {
                     match self.load(path, load) {
-                        Ok(img) => *key = format!("{width}|{}", img.path),
+                        Ok(img) => {
+                            *path = img.path.clone();
+                            *size = size.fit(img.width, img.height);
+                        }
                         Err(mut e) => {
                             e.question_id = qid;
                             error = Some(e);
@@ -143,7 +145,10 @@ fn tex_inline(inlines: &[Inline], table: bool) -> String {
     for i in inlines {
         match i {
         Inline::Text(t)=>s+=&escape(t),Inline::Math(m,display)=>{if *display&&!table{s+=&format!("\\[{m}\\]")}else{s+=&format!("\\({m}\\)")}},
-        Inline::Image(key)=>{let (width,path)=key.split_once('|').unwrap();let max=if table{"\\linewidth".into()}else{format!("{width}cm")};s+=&format!("\\includegraphics[width={max},height=6cm,keepaspectratio]{{{path}}}");},
+        Inline::Image(path,size)=>{
+            let (width,height)=size.bounds(table);
+            s+=&format!("\\begin{{adjustbox}}{{max width=\\linewidth}}\\includegraphics[width={width:.5}cm,height={height:.5}cm,keepaspectratio]{{{path}}}\\end{{adjustbox}}");
+        },
         Inline::Tikz(code)=>s+=&format!("\\begin{{adjustbox}}{{max width=\\linewidth,max height=6cm}}{code}\\end{{adjustbox}}")
     }
     }
@@ -157,7 +162,7 @@ pub fn latex(d: &Document, notice: &str) -> String {
         s.push('\n');
     }
     s += r"\documentclass[UTF8,fontset=fandol,10pt]{ctexart}
-\usepackage[a4paper,margin=20mm]{geometry}
+\usepackage[a4paper,margin=1in]{geometry}
 \usepackage{adjustbox,array,tabularx,booktabs,hyperref}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{4pt}
@@ -167,13 +172,14 @@ pub fn latex(d: &Document, notice: &str) -> String {
         "\\hypersetup{{unicode=true,pdfsubject={{{}}}}}\n",
         escape(&notice.replace(['\n', '\r'], " "))
     );
-    s += "\\tracinglostchars=3\n\\begin{document}\n";
+    s += "\\tracinglostchars=3\n\\begin{document}\n\\fontsize{10.5bp}{16.38bp}\\linespread{1.3}\\selectfont\n";
     for b in &d.blocks {
         match b {
+            Block::PageBreak => s += "\\par\\newpage\n",
             Block::Question(id) => s += &format!("% MathBank-Question-ID: {id}\n"),
             Block::Title(t) => {
                 s += &format!(
-                    "\\begin{{center}}\\LARGE\\bfseries {}\\end{{center}}\n",
+                    "\\begin{{center}}\\fontsize{{18bp}}{{24bp}}\\bfseries\\selectfont {}\\end{{center}}\n",
                     escape(t)
                 )
             }
@@ -254,10 +260,8 @@ pub fn sheet(
                 if let Some(g) = drawings.last_mut() {
                     for i in v {
                         match i {
-                            Inline::Image(k) => {
-                                if let Some((_, path)) = k.split_once('|') {
-                                    g.push(format!("\\includegraphics[width=3.8cm,height=2.3cm,keepaspectratio]{{{path}}}"));
-                                }
+                            Inline::Image(path, _) => {
+                                g.push(format!("\\includegraphics[width=3.8cm,height=2.3cm,keepaspectratio]{{{path}}}"));
                             }
                             Inline::Tikz(code) => {
                                 g.push(format!("\\resizebox{{3.8cm}}{{!}}{{{code}}}"))

@@ -446,6 +446,7 @@
         const EditorState = (() => {
             const state = {
                 questionId: null,
+                editRevision: '',
                 seqNum: null,
                 createdAt: null,
                 draftId: null,
@@ -464,6 +465,7 @@
             const reset = () => {
                 invalidateAsyncWork();
                 state.questionId = null;
+                state.editRevision = '';
                 state.seqNum = null;
                 state.createdAt = null;
                 state.draftId = null;
@@ -474,6 +476,8 @@
             const useQuestion = (question) => {
                 invalidateAsyncWork();
                 state.questionId = question && question.id != null ? question.id : null;
+                state.editRevision = state.questionId != null && typeof question.edit_revision === 'string'
+                    ? question.edit_revision : '';
                 state.seqNum = question && question.seq_num != null ? question.seq_num : null;
                 state.createdAt = question && question.created_at ? question.created_at : null;
                 state.draftId = null;
@@ -484,6 +488,7 @@
             const useDraft = (draft) => {
                 invalidateAsyncWork();
                 state.questionId = null;
+                state.editRevision = '';
                 state.seqNum = null;
                 state.createdAt = null;
                 state.draftId = draft && draft.id != null ? draft.id : null;
@@ -515,6 +520,11 @@
 
             return Object.freeze({
                 get questionId() { return state.questionId; },
+                get editRevision() { return state.editRevision; },
+                acknowledgeRevision(candidate, revision) {
+                    if (isCurrent(candidate) && candidate.editRevision === state.editRevision &&
+                        typeof revision === 'string' && revision) state.editRevision = revision;
+                },
                 get seqNum() { return state.seqNum; },
                 get createdAt() { return state.createdAt; },
                 get draftId() { return state.draftId; },
@@ -958,6 +968,9 @@
                 imageRootStyle.setProperty(`--mb-image-body-${size}-height`, `${bounds[1]}cm`);
             });
             imageRootStyle.setProperty('--mb-image-table-max-height', `${window.ImageLayoutTools.limitsCm.tableMaxHeight}cm`);
+            const [choiceWidth, choiceHeight] = window.ImageLayoutTools.limitsCm.compactChoice;
+            imageRootStyle.setProperty('--mb-image-choice-width', `${choiceWidth}cm`);
+            imageRootStyle.setProperty('--mb-image-choice-height', `${choiceHeight}cm`);
         }
         const FigureLayoutState = {
             align: 'right',
@@ -2040,7 +2053,7 @@
         let libraryTransferRefreshedTask = '';
         const libraryTransferTerminal = new Set(['completed', 'failed']);
         const libraryTransferStages = {
-            queued: '等待执行', uploading: '正在上传分享包', validating: '校验分享包', backup: '创建导入前备份',
+            queued: '等待执行', uploading: '正在上传分享包', validating: '校验分享包', backup: '检查当日恢复点',
             installing: '安装配图', writing: '写入题目与关系', fingerprinting: '生成查重指纹',
             committing: '提交事务', reading: '读取选中题目', packaging: '打包题目与配图', verifying: '核验分享包'
         };
@@ -2048,6 +2061,36 @@
             const filters = document.getElementById('libraryExportMoreFilters');
             if (filters && filters.open && !filters.contains(event.target)) filters.open = false;
         }, true);
+        let libraryBackupRequest;
+        async function refreshLibraryBackupStatus() {
+            const label = document.getElementById('libraryBackupState');
+            if (!label) return;
+            libraryBackupRequest?.abort();
+            const controller = new AbortController();
+            libraryBackupRequest = controller;
+            const timeout = setTimeout(() => controller.abort(), MathBankTimeouts.LOCAL_PROBE_MS);
+            const unavailable = '暂时无法读取自动备份状态。导入前仍会核验恢复点。';
+            label.textContent = '正在读取自动备份状态…';
+            try {
+                const response = await fetch('/healthz', {cache:'no-store', signal:controller.signal});
+                const report = response.ok ? await response.json() : null;
+                if (controller !== libraryBackupRequest) return;
+                const state = report?.ready === true && report.checks?.automatic_backup;
+                const status = {
+                    waiting:'自动备份正在等待检查。',
+                    running:'正在检查和轮转自动备份。',
+                    ready:'最近一次自动备份检查已通过。',
+                    retry:'上次自动备份未完成，稍后会重试。请检查存储空间和配图。',
+                    stopped:'当前会话未启动自动备份。'
+                };
+                label.textContent = Object.hasOwn(status, state) ? status[state] : unavailable;
+            } catch {
+                if (controller === libraryBackupRequest) label.textContent = unavailable;
+            } finally {
+                clearTimeout(timeout);
+                if (controller === libraryBackupRequest) libraryBackupRequest = null;
+            }
+        }
         function switchLibraryTransferPane(pane, resetScroll = true) {
             libraryTransferPane = pane === 'import' ? 'import' : 'export';
             const isImport = libraryTransferPane === 'import';
@@ -2058,7 +2101,10 @@
                 if (panel) { panel.hidden = !visible; panel.classList.toggle('hidden', !visible); }
                 if (button) button.setAttribute('aria-pressed', String(visible));
             });
-            if (isImport) document.getElementById('libraryExportMoreFilters').open = false;
+            if (isImport) {
+                document.getElementById('libraryExportMoreFilters').open = false;
+                refreshLibraryBackupStatus();
+            }
             const scroller = document.getElementById('settingsScrollableBody');
             if (scroller && resetScroll) scroller.scrollTop = 0;
             updateLibraryTransferStatusVisibility();
@@ -2416,7 +2462,7 @@
             document.getElementById('libraryTransferMessage').textContent = message;
             document.getElementById('libraryTransferSpinner').classList.toggle('hidden', state !== 'busy');
             const backup = document.getElementById('libraryTransferBackup');
-            backup.textContent = backupPath ? '导入前备份：' + backupPath : '';
+            backup.textContent = backupPath ? '当天各批次共用的恢复点 ' + backupPath : '';
             backup.classList.toggle('hidden', !backupPath);
             const warnings = document.getElementById('libraryTransferWarnings');
             warnings.textContent = ''; warnings.classList.add('hidden');
@@ -2536,9 +2582,10 @@
                     }
                 }
             }
-            setLibraryTransferStatus(message, state, typeof result.backup_path === 'string' ? result.backup_path : '');
+            const recovery = result.backup_path ? result : snapshot?.error || {};
+            setLibraryTransferStatus(message, state, typeof recovery.backup_path === 'string' ? recovery.backup_path : '');
             const warnings = document.getElementById('libraryTransferWarnings');
-            const warningMessages = Array.isArray(result.backup_warnings) ? result.backup_warnings
+            const warningMessages = Array.isArray(recovery.backup_warnings) ? recovery.backup_warnings
                 .filter(warning => warning && typeof warning.message === 'string')
                 .map(warning => warning.message) : [];
             warnings.textContent = warningMessages.join('\n');

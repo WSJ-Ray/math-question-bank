@@ -1070,16 +1070,15 @@
 
             let pendingAIClassify = null;
             const saveOperation = (async () => {
-                const pendingLayoutQuestionId = EditorState.questionId;
-                if (pendingLayoutQuestionId && typeof window.waitForFigureLayoutWrite === 'function') {
-                    await window.waitForFigureLayoutWrite(pendingLayoutQuestionId);
-                    if (EditorState.questionId !== pendingLayoutQuestionId) {
+                const editorSession = EditorState.snapshot();
+                if (editorSession.questionId && typeof window.waitForFigureLayoutWrite === 'function') {
+                    await window.waitForFigureLayoutWrite(editorSession.questionId);
+                    if (!EditorState.isCurrent(editorSession) || questionDetailLoading) {
                         showToast('题目编辑会话已变化，本次保存已取消。', 'info');
                         return false;
                     }
                 }
                 if (typeof window.syncEditorImageReferences === 'function') window.syncEditorImageReferences();
-                const editorSession = EditorState.snapshot();
                 const knowledgePointCapture = KnowledgePointState.capture();
                 const knowledgePoints = knowledgePointCapture.labels;
                 const curriculumVersion = window.activeCurriculumVersion || '';
@@ -1218,6 +1217,9 @@
                 formData.append('category_knowledge', knowledge);
                 formData.append('knowledge_points', JSON.stringify(knowledgePoints));
                 if (curriculumVersion) formData.append('expected_version_code', curriculumVersion);
+                if (editorSession.questionId && editorSession.editRevision) {
+                    formData.append('expected_edit_revision', editorSession.editRevision);
+                }
                 formData.append('difficulty', difficulty);
                 formData.append('source', source);
                 formData.append('answer_markdown', answerMarkdown);
@@ -1271,27 +1273,15 @@
                     if (response.status === 409 && responseData &&
                         responseData.code === 'duplicate_review_required' &&
                         Array.isArray(responseData.candidates) && responseData.candidates.length > 0) {
-                        const conflictResult = {
-                            level: 'exact',
-                            snapshot_hash: String(responseData.snapshot_hash || ''),
-                            candidates: Array.isArray(responseData.candidates)
-                                ? responseData.candidates.map(candidate => ({
-                                    ...candidate,
-                                    level: 'exact',
-                                    score: 1,
-                                    reasons: ['EXACT_TEXT'],
-                                    needs_visual_review: true
-                                }))
-                                : [],
-                            batch_matches: [],
-                            needs_visual_review: true
-                        };
+                        if (!EditorState.isCurrent(editorSession)) return false;
+                        const conflictResult = saveDuplicateResult(responseData);
                         const action = await openParsedDuplicateReviewModal([{
                             label: editorSession.questionId ? '当前编辑题目' : '当前待录入题目',
                             result: conflictResult
                         }], 'single');
                         if (action !== 'independent') return false;
-                        if (!window.editorMatchesBackupSnapshot(requestBackupSnapshot)) {
+                        if (!EditorState.isCurrent(editorSession) ||
+                                !window.editorMatchesBackupSnapshot(requestBackupSnapshot)) {
                             showToast('题目在复核期间已发生变化，请重新保存。', 'info');
                             return false;
                         }
@@ -1319,6 +1309,9 @@
                             showToast(editorSession.questionId ? '题目已成功更新！' : '题目已成功保存！');
                         }
                         const editorSessionStillCurrent = EditorState.isCurrent(editorSession);
+                        if (editorSessionStillCurrent && editorSession.questionId) {
+                            EditorState.acknowledgeRevision(editorSession, data.question.edit_revision);
+                        }
                         const requestStillVisible = editorSessionStillCurrent &&
                             window.editorMatchesBackupSnapshot(requestBackupSnapshot);
                         const mappedBackupSnapshot = window.MathBankImageAssets
@@ -1342,7 +1335,8 @@
 
                         // A save confirms only this curriculum's mirror. Keep a
                         // linked draft while another version still has changes.
-                        {
+                        // A late response must not delete or replace a newer draft.
+                        if (editorSessionStillCurrent) {
                             let drafts = getLocalStorageDrafts();
                             const draft = drafts.find(d => d.id === editorSession.draftId);
                             const version = requestBackupSnapshot.version_code;
@@ -2377,7 +2371,7 @@
                             {left: '\\(', right: '\\)', display: false},
                             {left: '\\[', right: '\\]', display: true}
                         ],
-                        throwOnError: false,
+                        mathbankCache: true, throwOnError: false,
                         trust: false
                     });
                     details.dataset.mathRendered = 'true';
@@ -6566,24 +6560,22 @@
             openParsedDuplicateReviewModal(parsedDuplicateReviewEntries([index]), 'inspect');
         }
 
-        function applySaveTimeDuplicateConflict(index, data) {
-            const candidates = Array.isArray(data && data.candidates)
-                ? data.candidates.map(candidate => ({
-                    ...candidate,
-                    level: 'exact',
-                    score: 1,
-                    reasons: ['EXACT_TEXT'],
-                    needs_visual_review: true
-                }))
-                : [];
-            const result = {
-                client_key: `save-conflict-${index}`,
-                snapshot_hash: String(data && data.snapshot_hash || ''),
-                level: 'exact',
-                candidates: candidates,
+        function saveDuplicateResult(data) {
+            const candidates = Array.isArray(data?.candidates)
+                ? data.candidates.filter(candidate => candidate && typeof candidate === 'object') : [];
+            const level = ['exact', 'probable', 'possible_variant'].find(value =>
+                candidates.some(candidate => (candidate.level || candidate.classification) === value));
+            return {
+                snapshot_hash: String(data?.snapshot_hash || ''),
+                level: level || 'none',
+                candidates,
                 batch_matches: [],
-                needs_visual_review: true
+                needs_visual_review: candidates.some(candidate => candidate.needs_visual_review === true)
             };
+        }
+
+        function applySaveTimeDuplicateConflict(index, data) {
+            const result = {client_key: `save-conflict-${index}`, ...saveDuplicateResult(data)};
             parsedDuplicateResults.set(index, result);
             const currentItem = buildParsedQuestionDuplicateItem(index, parsedQuestionsGeneration);
             if (currentItem) {
@@ -7090,7 +7082,7 @@
                             {left: '\\(', right: '\\)', display: false},
                             {left: '\\[', right: '\\]', display: true}
                         ],
-                        throwOnError: false
+                        mathbankCache: true, throwOnError: false
                     });
                     if (typeof window.adaptChoicesGridLayout === 'function') {
                         window.adaptChoicesGridLayout(contentPrev);
@@ -7113,7 +7105,7 @@
                             {left: '\\(', right: '\\)', display: false},
                             {left: '\\[', right: '\\]', display: true}
                         ],
-                        throwOnError: false
+                        mathbankCache: true, throwOnError: false
                     });
                 } catch(e) {
                     answerPrev.textContent = answerText;

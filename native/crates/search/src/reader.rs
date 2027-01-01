@@ -158,6 +158,36 @@ fn literal_disjunction(
     ors
 }
 
+pub enum PhraseScope {
+    Association,
+    Sharing,
+}
+
+/// One literal phrase against a question aliased as q. These pickers have
+/// their own ID filters, so even a number or "#12" remains plain text.
+pub fn literal_phrase(
+    conn: &Connection,
+    keyword: &str,
+    scope: PhraseScope,
+) -> rusqlite::Result<(String, Vec<Value>)> {
+    let fields = match scope {
+        PhraseScope::Association => &["content", "source"][..],
+        PhraseScope::Sharing => &RULE_FIELDS[1..],
+    };
+    let keyword = keyword.trim_matches(browser_whitespace);
+    if keyword.is_empty() {
+        return Ok(("1".into(), vec![]));
+    }
+    register_search_function(conn)?;
+    let (_, cols) = schema(conn)?;
+    let mut bindings = Vec::new();
+    let conditions = literal_disjunction(&cols, fields, keyword, true, &mut bindings);
+    if conditions.is_empty() {
+        return Err(invalid("missing question columns"));
+    }
+    Ok((format!("({})", conditions.join(" OR ")), bindings))
+}
+
 fn quick_web_terms(
     cols: &HashSet<String>,
     keyword: &str,
@@ -619,16 +649,8 @@ fn build(
                 push(
                     &mut clauses,
                     &mut params,
-                    if agent {
-                        format!("q.{field} LIKE ? ESCAPE '\\'")
-                    } else {
-                        format!("q.{field} LIKE ?")
-                    },
-                    if agent {
-                        escaped_like(value)
-                    } else {
-                        format!("%{value}%")
-                    },
+                    format!("q.{field} LIKE ? ESCAPE '\\'"),
+                    escaped_like(value),
                 );
             } else {
                 push(
@@ -916,25 +938,42 @@ fn sequence_target(
     if number == 0 || number > SQLITE_MAX_INTEGER {
         return Ok(None);
     }
-    let order = if custom_order
-        && conn
-            .query_row(
-                "SELECT 1 FROM questions WHERE display_order IS NOT NULL LIMIT 1",
-                [],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some()
-    {
-        "COALESCE(display_order,id),id"
+    let total = if number > 1000 {
+        Some(conn.query_row("SELECT count(*) FROM questions", [], |r| r.get::<_, i64>(0))? as u64)
     } else {
-        "id"
+        None
     };
-    conn.query_row(
-        &format!("SELECT id FROM questions ORDER BY {order} LIMIT 1 OFFSET ?"),
-        [i64::try_from(number - 1).unwrap_or(i64::MAX)],
-        |row| row.get(0),
-    )
+    if total.is_some_and(|n| number > n) {
+        return Ok(None);
+    }
+    let (dir, offset) = match total {
+        Some(n) if n - number < number - 1 => ("DESC", n - number),
+        _ => ("ASC", number - 1),
+    };
+    let custom = custom_order
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM questions WHERE display_order IS NOT NULL)",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?;
+    let sql = if !custom {
+        format!("SELECT id FROM questions ORDER BY id {dir}")
+    } else if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM questions WHERE display_order IS NULL)",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        format!(
+            "SELECT id,display_order AS k FROM questions WHERE display_order IS NOT NULL
+            UNION ALL SELECT id,id AS k FROM questions WHERE display_order IS NULL
+            ORDER BY k {dir},id {dir}"
+        )
+    } else {
+        format!("SELECT id FROM questions ORDER BY display_order {dir},id {dir}")
+    };
+    conn.query_row(&format!("{sql} LIMIT 1 OFFSET ?"), [offset as i64], |row| {
+        row.get(0)
+    })
     .optional()
 }
 
@@ -951,6 +990,18 @@ pub fn list(conn: &Connection, query: &Query) -> rusqlite::Result<Page> {
     page(conn, query, false, &resolved, None)
 }
 
+mod postings;
+pub use postings::SearchCache;
+use postings::{build_pairs, candidate_ids, pair_expression};
+
+pub(crate) fn filtered_list(
+    c: &Connection,
+    q: &Query,
+    ids: Option<String>,
+) -> rusqlite::Result<Page> {
+    page(c, q, false, &resolve_points(c, q)?, ids)
+}
+
 /// Secondary database is private to a single pinned read transaction. Dropping
 /// this object discards its contentless index. The primary DB stays query-only.
 pub struct IndexedReader {
@@ -960,55 +1011,15 @@ pub struct IndexedReader {
 
 impl IndexedReader {
     pub fn rebuild(bank: mathbank_storage::readonly::ReadOnlyDatabase) -> rusqlite::Result<Self> {
-        let mut index = Connection::open_in_memory()?;
-        index.execute_batch(
-            "CREATE VIRTUAL TABLE candidates USING fts5(body,content='',tokenize='trigram')",
-        )?;
-        let tx = index.transaction()?;
-        {
-            let mut insert = tx.prepare("INSERT INTO candidates(rowid,body) VALUES(?,?)")?;
-            let projection = SEARCH_FIELDS
-                .iter()
-                .map(|field| format!("coalesce({field},'')"))
-                .collect::<Vec<_>>()
-                .join(" || char(10) || ");
-            let mut read = bank
-                .connection()
-                .prepare(&format!("SELECT id,{projection} FROM questions"))?;
-            let mut rows = read.query([])?;
-            while let Some(row) = rows.next()? {
-                let text = row.get::<_, String>(1)?;
-                if text.contains('\0') {
-                    return Err(invalid("cannot index embedded NUL"));
-                }
-                insert.execute(rusqlite::params![row.get::<_, i64>(0)?, text])?;
-            }
-        }
-        tx.commit()?;
-        index.pragma_update(None, "query_only", true)?;
+        let index = build_pairs(bank.connection())?;
         Ok(Self { bank, index })
     }
 
     fn candidates(&self, q: &Query) -> rusqlite::Result<Option<String>> {
-        let term = q.query.trim();
-        if !(3..=128).contains(&term.chars().count())
-            || !term.chars().all(char::is_alphanumeric)
-            || parse_sequence(term).is_some()
-        {
-            return Ok(None);
+        match pair_expression(q, true) {
+            Some(expression) => candidate_ids(&self.index, expression),
+            None => Ok(None),
         }
-        let mut find = self
-            .index
-            .prepare("SELECT rowid FROM candidates WHERE candidates MATCH ? LIMIT 8193")?;
-        let ids = find
-            .query_map([format!("\"{term}\"")], |r| r.get::<_, i64>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        if ids.len() > 8192 {
-            return Ok(None);
-        }
-        Ok(Some(
-            serde_json::to_string(&ids).map_err(|_| invalid("candidate ids"))?,
-        ))
     }
 
     pub fn list(&self, q: &Query) -> rusqlite::Result<Page> {
@@ -1071,6 +1082,51 @@ fn page(
     if let Some(ids) = candidates {
         where_sql.push_str(" AND q.id IN (SELECT value FROM json_each(?))");
         params.push(Value::Text(ids));
+    }
+    if !query.query.is_empty() || !query.search_rules.is_empty() {
+        // Compute expensive literal/image predicates once. Only IDs and
+        // ranks enter the temporary relation, even for a clamped last page.
+        let size = i64::from(query.page_size);
+        let offset = i64::from(query.page - 1) * size;
+        let skip = if agent {
+            offset.to_string()
+        } else {
+            format!("min({offset},max(0,(count(*)-1)/{size})*{size})")
+        };
+        let mut stmt = conn.prepare(&format!(
+            "WITH hits AS MATERIALIZED (
+            SELECT q.id, row_number() OVER(ORDER BY {order}) AS pos
+            FROM questions q WHERE {where_sql}
+        ), bounds AS (SELECT count(*) AS total,{skip} AS start FROM hits)
+        SELECT total,id FROM bounds LEFT JOIN hits ON pos>start AND pos<=start+{size} ORDER BY pos"
+        ))?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
+        let mut ids = Vec::new();
+        let mut total = 0;
+        while let Some(row) = rows.next()? {
+            total = row.get::<_, i64>(0)? as u64;
+            if let Some(id) = row.get::<_, Option<i64>>(1)? {
+                ids.push(id);
+            }
+        }
+        let total_pages = total.div_ceil(u64::from(query.page_size)).max(1);
+        let page = if agent {
+            query.page
+        } else {
+            u64::from(query.page).min(total_pages) as u32
+        };
+        let items = if ids.is_empty() {
+            vec![]
+        } else {
+            crate::details::read_rows(conn, &ids)?
+        };
+        return Ok(Page {
+            items,
+            total,
+            page,
+            page_size: query.page_size,
+            total_pages,
+        });
     }
     let total: u64 = conn.query_row(
         &format!("SELECT COUNT(*) FROM questions q WHERE {where_sql}"),
@@ -1324,6 +1380,17 @@ mod tests {
         drop(index);
         let index = IndexedReader::rebuild(ReadOnlyDatabase::open(&path).unwrap()).unwrap();
         assert_eq!(index.list(&q).unwrap().total, 2);
+        for text in ["函数", r"\frac", r"二次 \frac", "A\"B"] {
+            let q = Query {
+                query: text.into(),
+                ..Default::default()
+            };
+            assert!(index.candidates(&q).unwrap().is_some());
+            assert_eq!(
+                index.list(&q).unwrap(),
+                list(index.bank.connection(), &q).unwrap()
+            );
+        }
     }
 
     #[test]

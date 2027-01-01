@@ -173,10 +173,10 @@ fn stage(
         "/static/uploads/{}{filename}",
         if temporary { "tmp/" } else { "" }
     );
-    let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+    let (mut temp, destination) = files::stage_for(&directory.join(filename))?;
     temp.write_all(&raster.bytes)?;
     temp.as_file().sync_all()?;
-    Ok((name.to_owned(), url, directory.join(filename), temp))
+    Ok((name.to_owned(), url, destination, temp))
 }
 fn publish(
     directory: &std::path::Path,

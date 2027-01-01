@@ -24,7 +24,7 @@ impl Promotions {
         let (destination, canonical, _) =
             reader::resolve(assets, name).ok_or(io::ErrorKind::InvalidInput)?;
         let mut source = reader::open_file(path)?;
-        let mut temp = tempfile::NamedTempFile::new_in(&assets.uploads)?;
+        let (mut temp, destination) = mathbank_core::files::stage_for(&destination)?;
         io::copy(&mut source, temp.as_file_mut())?;
         temp.as_file().sync_all()?;
         let expected = checksum(temp.path().to_owned())?;

@@ -40,6 +40,9 @@ fn cm(v: &Value, default: f64) -> Value {
 }
 fn overrides(item: &Value) -> Result<Value> {
     let mut result = json!({});
+    if mathbank_paper::page_break_after(item).map_err(bad)? {
+        result["page_break_after"] = true.into();
+    }
     if let Some(s) = mathbank_paper::content_override(item).map_err(bad)? {
         result["content_override"] = s.into();
     }
@@ -201,11 +204,18 @@ pub(super) fn detail(c: &Connection, id: i64, active: &str) -> Result<Value> {
         "SELECT question_id,score FROM paper_questions WHERE paper_id=? ORDER BY order_index,id",
     )?;
     let mut questions = vec![];
-    for row in stmt.query_map([id], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
-    })? {
-        let (qid, score) = row?;
-        let Some(mut q) = web::get(c, qid, active).map_err(|_| invalid())? else {
+    let slots = stmt
+        .query_map([id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let ids: Vec<_> = slots.iter().map(|slot| slot.0).collect();
+    let mut rows = web::paper_batch(c, &ids, active)
+        .map_err(|_| invalid())?
+        .into_iter()
+        .peekable();
+    for (qid, score) in slots {
+        let Some(mut q) = rows.next_if(|q| q["id"] == qid) else {
             continue;
         };
         for key in [
@@ -236,15 +246,16 @@ pub(super) fn basket(c: &Connection, url: &str, active: &str) -> Result<Value> {
         .unwrap_or("")
         .replace("%2C", ",")
         .replace("%2c", ",");
-    let mut data = vec![];
-    for id in ids.split(',').filter_map(|s| s.trim().parse::<i64>().ok()) {
-        if let Some(mut q) = web::get(c, id, active).map_err(|_| invalid())? {
-            if let Some(obj) = q.as_object_mut() {
-                for key in ["version_code", "active_version_code", "curriculum_mappings"] {
-                    obj.remove(key);
-                }
+    let ids = ids
+        .split(',')
+        .filter_map(|s| s.trim().parse::<i64>().ok())
+        .collect::<Vec<_>>();
+    let mut data = web::paper_batch(c, &ids, active).map_err(|_| invalid())?;
+    for q in &mut data {
+        if let Some(obj) = q.as_object_mut() {
+            for key in ["version_code", "active_version_code", "curriculum_mappings"] {
+                obj.remove(key);
             }
-            data.push(q)
         }
     }
     Ok(json!({"status":"success","data":data}))
@@ -257,45 +268,15 @@ struct Slot {
     number: Option<usize>,
 }
 fn number(slots: &mut [Slot], paper: &Value, meta: &Value) {
-    let fixed = paper["paper_type"] == "exam_19";
-    let standard = [
-        "single_choice",
-        "multi_choice",
-        "fill_in_blank",
-        "detailed_answer",
-    ];
-    let mut order = if fixed {
-        vec![]
-    } else {
-        sections(&paper["section_order"])
-    };
-    order.extend(standard);
-    if !fixed {
-        order.extend(
-            meta["question_types"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|s| s["value"].as_str()),
-        );
-    }
-    let mut order: Vec<_> = order.into_iter().map(str::to_owned).collect();
-    if !fixed {
-        order.extend(slots.iter().map(|s| s.kind.clone()))
-    }
-    let mut seen = HashSet::new();
-    let mut next = 1;
-    for (index, kind) in order.into_iter().enumerate() {
-        if kind.is_empty() || !seen.insert(kind.clone()) {
-            continue;
-        }
-        if fixed {
-            next = [1, 9, 12, 15][index]
-        }
-        for slot in slots.iter_mut().filter(|s| s.kind == kind) {
-            slot.number = Some(next);
-            next += 1;
-        }
+    let kinds: Vec<_> = slots.iter().map(|slot| slot.kind.clone()).collect();
+    let numbers = mathbank_paper::paper_numbers(
+        text(paper, "paper_type"),
+        &paper["section_order"],
+        &meta["question_types"],
+        &kinds,
+    );
+    for (slot, number) in slots.iter_mut().zip(numbers) {
+        slot.number = number;
     }
 }
 fn affected(c: &Connection, id: i64, meta: &Value) -> Result<Vec<Value>> {

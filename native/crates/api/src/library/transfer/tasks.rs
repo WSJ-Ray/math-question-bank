@@ -148,8 +148,20 @@ impl Active {
         let import = state["operation"] == "import";
         self.mark_running(&dir, &mut state, import)?;
         let result = if import {
-            self.service
-                .checked_import(&path, confirm.as_deref(), state["digest"].as_str())
+            let digest = state["digest"].as_str().ok_or_else(invalid)?.to_owned();
+            self.service.checked_import(
+                &path,
+                confirm.as_deref(),
+                Some(&digest),
+                |stage, receipt| {
+                    let _active = self.service.transfers.lock().map_err(|_| invalid())?;
+                    state["stage"] = stage.into();
+                    if let Some(receipt) = receipt {
+                        state["result"] = receipt.clone();
+                    }
+                    write(&dir, &state)
+                },
+            )
         } else {
             self.service.export_share(&path, &options)
         };
@@ -160,7 +172,7 @@ impl Active {
                         m.remove("id_map");
                     }
                     if self.service.derive_files().is_err() {
-                        result["backup_warnings"] = json!([{"message":"导入已提交，派生文件未能更新。请用 derive 命令重建。"}]);
+                        append_derivation_warning(&mut result);
                     }
                 }
                 state["status"] = "completed".into();
@@ -266,7 +278,7 @@ impl Library {
             .prefix(RECEIVE_PREFIX)
             .suffix(RECEIVE_SUFFIX)
             .rand_bytes(RECEIVE_RANDOM)
-            .tempfile_in(dir)
+            .tempfile_in(files::publication_dir(&dir)?)
     }
     pub(crate) fn web_share_spool(&self) -> std::io::Result<tempfile::NamedTempFile> {
         if mathbank_storage::native_library::verify(&self.project).is_err() {
@@ -330,9 +342,12 @@ impl Library {
         if background {
             return self.submit("import", data, Some(upload), None);
         }
-        let mut result = self.checked_import(upload.file.path(), confirm, Some(&upload.digest))?;
+        let mut result =
+            self.checked_import(upload.file.path(), confirm, Some(&upload.digest), |_, _| {
+                Ok(())
+            })?;
         if self.derive_files().is_err() {
-            result["backup_warnings"] = json!([{"message":"派生文件未更新"}]);
+            append_derivation_warning(&mut result);
         }
         Ok(Response::json(200, result))
     }
@@ -453,7 +468,8 @@ impl Library {
             fs::create_dir(&dir).map_err(disk)?;
             // The spool is on the same validated project volume. A ZIP only
             // becomes a task input after fsync and a no-clobber rename.
-            if let Err(e) = upload.file.persist_noclobber(archive(&dir)) {
+            let destination = files::publication_path(&archive(&dir)).map_err(disk)?;
+            if let Err(e) = upload.file.persist_noclobber(destination) {
                 let _ = fs::remove_dir(&dir);
                 return Err(disk(e.error));
             }

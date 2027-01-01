@@ -237,6 +237,7 @@ fn publish(lib: &Library, pictures: &[Picture], resume_queue: bool) -> Result<()
     let dir = Assets::from(&lib.project).uploads.join("tmp");
     let storage = |_| error(503, "Word 配图未能完整发布到试用库。");
     mathbank_core::files::descend(lib.project.root(), &dir, true).map_err(storage)?;
+    let dir = mathbank_core::files::publication_dir(&dir).map_err(storage)?;
     let mut staged = vec![];
     for p in pictures {
         let destination = dir.join(&p.name);

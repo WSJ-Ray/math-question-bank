@@ -9,6 +9,7 @@ pub mod credits;
 pub mod derived;
 pub mod full;
 pub mod incremental;
+mod repository;
 pub mod share;
 
 #[derive(Debug, thiserror::Error)]

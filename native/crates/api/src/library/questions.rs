@@ -13,17 +13,34 @@ fn boolean(v: &Value) -> Result<bool> {
         Err(invalid())
     }
 }
-fn committed(id: i64) -> Value {
-    json!({"status":"success","question":{"id":id}})
+fn saved_question(c: &Connection, id: i64, active: &str) -> Result<Value> {
+    // Capture detail and revision in the same transaction as the edit.
+    // The caller only publishes this response once COMMIT has succeeded.
+    let mut question = web::get(c, id, active)?.ok_or_else(missing)?;
+    question
+        .as_object_mut()
+        .unwrap()
+        .remove("curriculum_mappings");
+    Ok(json!({"status":"success","question":question}))
+}
+pub(super) fn next_order(c: &Connection) -> Result<Option<i64>> {
+    let (explicit,legacy):(Option<i64>,Option<i64>)=c.query_row(
+        "SELECT max(display_order),(SELECT max(id) FROM questions WHERE display_order IS NULL) FROM questions",
+        [],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    explicit
+        .map(|key| {
+            key.max(legacy.unwrap_or(key))
+                .checked_add(1)
+                .ok_or_else(invalid)
+        })
+        .transpose()
 }
 fn persist(c: &Connection, editing: Option<i64>, v: &Value) -> Result<i64> {
     let id = match editing {
         Some(id) => id,
         None => {
             c.execute("INSERT INTO questions(content,association_group_id,usage_count,created_at,display_order)
-                SELECT '','',0,strftime('%Y-%m-%d %H:%M:%f000','now'),
-                CASE WHEN EXISTS(SELECT 1 FROM questions WHERE display_order IS NOT NULL)
-                THEN (SELECT max(coalesce(display_order,id))+1 FROM questions) END",[])?;
+                VALUES('','',0,strftime('%Y-%m-%d %H:%M:%f000','now'),?)",[next_order(c)?])?;
             c.last_insert_rowid()
         }
     };
@@ -50,10 +67,12 @@ pub(super) fn save(
         return Err(invalid());
     }
     let project = &library.project;
-    for k in ["content", "question_type", "difficulty"] {
-        if text(raw, k).is_empty() {
-            return Err(error(422, "题干、题型和难度不能为空"));
-        }
+    if text(raw, "content").is_empty()
+        || text(raw, "question_type").is_empty()
+        || ((editing.is_none() || raw.get("difficulty").is_some())
+            && text(raw, "difficulty").is_empty())
+    {
+        return Err(error(422, "题干、题型和难度不能为空"));
     }
     let receipt = if editing.is_none() {
         receipts::Receipt::check(c, project, raw)?
@@ -61,19 +80,41 @@ pub(super) fn save(
         None
     };
     if let Some(id) = receipt.as_ref().and_then(|r| r.replay) {
-        return Ok(committed(id));
+        return saved_question(c, id, active);
     }
     let mut v = raw.clone();
     v["content"] = fillin::normalize(text(raw, "content")).into();
     let mut old = json!({});
     if let Some(id) = editing {
-        old = web::get(c, id, active)
-            .map_err(|_| invalid())?
-            .ok_or_else(missing)?;
+        old = web::get(c, id, active)?.ok_or_else(missing)?;
+        if let Some(expected) = raw.get("expected_edit_revision") {
+            if expected != &old["edit_revision"] {
+                let mut conflict = error(
+                    409,
+                    "此题已被修改，当前输入已保留。请对照最新题目后再保存。",
+                );
+                conflict.1["code"] = "edit_revision_conflict".into();
+                return Err(conflict);
+            }
+        }
+        for key in [
+            "difficulty",
+            "category_compulsory",
+            "category_chapter",
+            "category_knowledge",
+            "source",
+            "answer_markdown",
+            "review",
+            "tags",
+        ] {
+            if v.get(key).is_none() && !old[key].is_null() {
+                v[key] = old[key].clone();
+            }
+        }
     }
     let input = images::prepare(&mut v, project, library.policy.image_pixels.into())?;
     let fp = mathbank_search::fingerprint(&input);
-    check_duplicates(c, editing, &v, &fp, active)?;
+    check_duplicates(c, editing, &v, &fp, library)?;
     let path_map = images::promote(&mut v, project, promotions)?;
     let layouts = if let Some(value) = v.get("image_layouts") {
         decode(value)?
@@ -85,7 +126,9 @@ pub(super) fn save(
     let layouts = images::layouts(layouts, &path_map)?;
     v["image_layouts"] = web::image_layouts(text(&v, "content"), &layouts)
         .ok_or_else(|| bad("无效的图片排版设置"))?;
-    let alignment = align(v["figure_align"].as_str().unwrap_or("right"))
+    let alignment = v["figure_align"]
+        .as_str()
+        .and_then(align)
         .or_else(|| old["figure_align"].as_str())
         .unwrap_or("right");
     v["figure_align"] = alignment.into();
@@ -120,7 +163,7 @@ pub(super) fn save(
     if let Some(receipt) = receipt {
         receipt.record(c, id)?
     }
-    let mut result = committed(id);
+    let mut result = saved_question(c, id, active)?;
     if !path_map.is_empty() {
         result["asset_path_map"] = json!(path_map);
     }
@@ -132,7 +175,7 @@ fn check_duplicates(
     id: Option<i64>,
     v: &Value,
     f: &mathbank_search::Fingerprint,
-    active: &str,
+    library: &Library,
 ) -> Result<()> {
     let snapshot = text(v, "duplicate_snapshot_hash").trim();
     let confirm = text(v, "duplicate_override").trim();
@@ -158,23 +201,14 @@ fn check_duplicates(
     if !stale && confirm.is_empty() {
         let mut stmt = c.prepare(
             "SELECT question_id FROM question_fingerprints WHERE fingerprint_version=?1
-            AND exact_hash=?2 AND (?3 IS NULL OR question_id<>?3) ORDER BY question_id LIMIT 50",
+            AND exact_hash=?2 AND status='ready' AND (?3 IS NULL OR question_id<>?3) ORDER BY question_id LIMIT 50",
         )?;
-        for row in stmt.query_map(params![f.fingerprint_version, f.exact_hash, id], |r| {
-            r.get::<_, i64>(0)
-        })? {
-            let q = web::get(c, row?, active)
-                .map_err(|_| invalid())?
-                .ok_or_else(missing)?;
-            let body = text(&q, "content");
-            let images = duplicates::visible(&q)?
-                .into_iter()
-                .take(4)
-                .collect::<Vec<_>>();
-            candidates.push(json!({"id":q["id"],"seq_num":q["seq_num"],"content":body.chars().take(500).collect::<String>(),
-                "content_truncated":body.chars().count()>500,"source":text(&q,"source"),
-                "question_type":text(&q,"question_type"),"image_paths":images}));
-        }
+        let ids = stmt
+            .query_map(params![f.fingerprint_version, f.exact_hash, id], |r| {
+                r.get::<_, i64>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        candidates = duplicates::save_evidence(c, library, f, &ids)?;
     }
     if stale || !candidates.is_empty() {
         let (code, msg) = if stale {

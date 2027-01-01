@@ -2,7 +2,7 @@
 //! against the recipient's numbering, even when old and new IDs coincide.
 use super::*;
 use mathbank_assets::Assets;
-use mathbank_backup::{share, BackupPaths};
+use mathbank_backup::{automatic, share};
 use mathbank_core::files;
 use std::{
     io::{BufRead, BufReader, Seek, Write},
@@ -15,6 +15,12 @@ mod task_contract;
 mod tasks;
 
 type Names = HashMap<String, String>;
+
+fn append_derivation_warning(result: &mut Value) {
+    if let Some(warnings) = result["backup_warnings"].as_array_mut() {
+        warnings.push(json!({"message":"导入已提交，派生文件未能更新。请用 derive 命令重建。"}));
+    }
+}
 fn disk(_: std::io::Error) -> Problem {
     error(503, "无法写入分享包临时文件，请检查磁盘空间")
 }
@@ -309,17 +315,19 @@ impl Library {
             .map_err(package)
     }
     pub fn import_share(&self, path: &Path, confirm: Option<&str>) -> Result<Value> {
-        self.checked_import(path, confirm, None)
+        self.checked_import(path, confirm, None, |_, _| Ok(()))
     }
     fn checked_import(
         &self,
         path: &Path,
         confirm: Option<&str>,
         expected: Option<&str>,
+        mut progress: impl FnMut(&str, Option<&Value>) -> Result<()>,
     ) -> Result<Value> {
         let _gate = self.lifecycle.lock().map_err(|_| error(503, "题库忙"))?;
         let uploads = Assets::from(&self.project).uploads;
         files::descend(self.project.root(), &uploads, true).map_err(disk)?;
+        let uploads = files::publication_dir(&uploads).map_err(disk)?;
         let input = share::prepare(path, &uploads).map_err(package)?;
         let digest = text(&input.summary, "archive_sha256");
         let exists = |c: &Connection| {
@@ -345,10 +353,37 @@ impl Library {
             .as_str()
             .ok_or_else(invalid)?
             .to_owned();
-        let dir = BackupPaths::from(&self.project).pre_restore;
-        files::descend(self.project.root(), &dir, true).map_err(disk)?;
-        let backup = format!("before-share-{}.zip", uid());
-        mathbank_backup::full::create(&self.project, &dir.join(&backup), false).map_err(package)?;
+        progress("backup", None)?;
+        let backup = automatic::before_import(&self.writer).map_err(|_| {
+            let mut problem = error(
+                409,
+                "当日恢复点未能创建或核验，尚未导入题目。请检查备份目录、存储空间和现有图片。",
+            );
+            problem.1["code"] = "backup".into();
+            problem
+        })?;
+        let receipt = json!({"backup":backup["backup"],"backup_path":backup["backup_path"],
+            "backup_warnings":backup["backup_warnings"],"active_version_code":version});
+        let mut result = progress("installing", Some(&receipt)).and_then(|_| {
+            self.apply_import(input, &uploads, &version, |stage| progress(stage, None))
+        });
+        let payload = match &mut result {
+            Ok(value) => value,
+            Err(problem) => problem.1.as_mut(),
+        };
+        for (key, value) in receipt.as_object().expect("receipt") {
+            payload[key] = value.clone();
+        }
+        result
+    }
+    fn apply_import(
+        &self,
+        input: share::Package,
+        uploads: &Path,
+        version: &str,
+        mut stage: impl FnMut(&str) -> Result<()>,
+    ) -> Result<Value> {
+        let digest = text(&input.summary, "archive_sha256");
         let mut names = Names::new();
         let mut installed = Installed {
             paths: vec![],
@@ -365,41 +400,66 @@ impl Library {
             names.insert(picture.url.trim_start_matches('/').into(), new.clone());
             names.insert(picture.url, new);
         }
-        files::sync_directory(&uploads).map_err(disk)?;
+        files::sync_directory(uploads).map_err(disk)?;
+        // Image decoding and v3 normalization can be expensive. Stream the
+        // prepared rows to private scratch space outside the SQL transaction.
+        stage("fingerprinting")?;
+        let mut prepared = tempfile::tempfile().map_err(disk)?;
+        for line in BufReader::new(input.records).lines() {
+            let mut q: Value = serde_json::from_str(&line.map_err(disk)?).map_err(|_| invalid())?;
+            remap(&mut q, &names)?;
+            mirrors(&mut q, version)?;
+            let (fp, _) = questions::duplicates::prepare(self, &q, false)?;
+            serde_json::to_writer(&mut prepared, &(q, fp)).map_err(|_| invalid())?;
+            writeln!(prepared).map_err(disk)?;
+        }
+        prepared.rewind().map_err(disk)?;
+        stage("writing")?;
         let mut links = tempfile::tempfile().map_err(disk)?;
         let mut ids = HashMap::new();
-        let result=self.writer.write::<_,Problem>(|c|{
-            let order:Option<i64>=c.query_row("SELECT CASE WHEN count(display_order)>0 THEN max(coalesce(display_order,id))+1 END FROM questions",[],|r|r.get(0))?;
-            let mut groups=Names::new();
-            let mut codes=Names::new();
-            for line in BufReader::new(input.records).lines(){
-                let mut q:Value=serde_json::from_str(&line.map_err(disk)?).map_err(|_|invalid())?;
-                remap(&mut q,&names)?;
-                mirrors(&mut q,&version)?;
-                let source=text(&q,"association_group_id");
-                let group=if source.is_empty(){""}else{groups.entry(source.into()).or_insert_with(uid).as_str()};
-                let position=order.map(|n|n.checked_add(ids.len() as i64).ok_or_else(invalid)).transpose()?;
-                let id=insert(c,&q,position,group,&mut codes)?;
-                ids.insert(integer(&q["id"])?,id);
-                let (fp,_)=questions::duplicates::prepare(self,&q,false)?;
-                questions::store_fingerprint(c,id,&fp)?;
-                for r in rows(&q,"question_references"){writeln!(links,"{}",json!([id,r])).map_err(disk)?;}
+        let result = self.writer.write::<_, Problem>(|c| {
+            let order = questions::next_order(c)?;
+            let mut groups = Names::new();
+            let mut codes = Names::new();
+            for line in BufReader::new(prepared).lines() {
+                let (q, fp): (Value, mathbank_search::Fingerprint) =
+                    serde_json::from_str(&line.map_err(disk)?).map_err(|_| invalid())?;
+                let source = text(&q, "association_group_id");
+                let group = if source.is_empty() {
+                    ""
+                } else {
+                    groups.entry(source.into()).or_insert_with(uid).as_str()
+                };
+                let position = order
+                    .map(|n| n.checked_add(ids.len() as i64).ok_or_else(invalid))
+                    .transpose()?;
+                let id = insert(c, &q, position, group, &mut codes)?;
+                ids.insert(integer(&q["id"])?, id);
+                questions::store_fingerprint(c, id, &fp)?;
+                for r in rows(&q, "question_references") {
+                    writeln!(links, "{}", json!([id,r])).map_err(disk)?;
+                }
             }
-            if input.summary["question_count"]!=ids.len(){return Err(invalid())}
+            if input.summary["question_count"] != ids.len() {
+                return Err(invalid());
+            }
             links.rewind().map_err(disk)?;
-            for line in BufReader::new(links).lines(){
-                let (id,r):(i64,Value)=serde_json::from_str(&line.map_err(disk)?).map_err(|_|invalid())?;
-                bind(c,id,&r,&ids)?;
+            for line in BufReader::new(links).lines() {
+                let (id, r): (i64, Value) =
+                    serde_json::from_str(&line.map_err(disk)?).map_err(|_| invalid())?;
+                bind(c, id, &r, &ids)?;
             }
-            c.execute("INSERT INTO library_import_receipts(archive_sha256,imported_at,question_count)
+            c.execute(
+                "INSERT INTO library_import_receipts(archive_sha256,imported_at,question_count)
                 VALUES(?,strftime('%Y-%m-%d %H:%M:%f000','now'),?) ON CONFLICT(archive_sha256)
                 DO UPDATE SET imported_at=excluded.imported_at,question_count=excluded.question_count",
-                params![digest,ids.len() as i64])?;
+                params![digest, ids.len() as i64],
+            )?;
             // From this point a commit error has an ambiguous outcome. Only a
             // second snapshot proving the absence of every row permits cleanup.
-            installed.retain=true;
+            installed.retain = true;
             Ok(json!({"imported_count":ids.len(),"image_count":installed.paths.len(),"id_map":ids,
-                      "archive_sha256":digest,"backup":backup,"backup_path":format!("data_backup/pre_restore/{backup}"),"active_version_code":version,"backup_warnings":[],"status":"success"}))
+                      "archive_sha256":digest,"status":"success"}))
         });
         if result.is_err() && installed.retain {
             if let Ok(db) = ReadOnlyDatabase::open(self.project.database()) {

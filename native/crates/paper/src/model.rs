@@ -5,17 +5,59 @@ use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
+#[derive(Clone, Copy, Debug)]
+pub enum ImageSize {
+    Body,
+    Single,
+    Group,
+    Side,
+    Fixed(f64, f64),
+}
+impl ImageSize {
+    fn from_preset(size: &str, role: Self) -> Self {
+        let detached = !matches!(role, Self::Body);
+        match size {
+            "small" => Self::Fixed(5., if detached { 4. } else { 4.2 }),
+            "medium" => Self::Fixed(8., 6.),
+            "large" if detached => Self::Fixed(11., 8.),
+            "large" => Self::Fixed(10.5, 7.5),
+            _ => role,
+        }
+    }
+    fn limits(self, ratio: f64) -> (f64, f64) {
+        let px = 2.54 / 96.;
+        match self {
+            Self::Body => (220. * px, 180. * px),
+            Self::Side => (155. * px, 135. * px),
+            Self::Group => (3.8, 6.),
+            Self::Single => (if ratio >= 1.6 { 420. * px } else { 5. }, 6.),
+            Self::Fixed(w, h) => (w, h),
+        }
+    }
+    pub fn fit(self, w: u32, h: u32) -> Self {
+        let ratio = w as f64 / h as f64;
+        let (width, height) = self.limits(ratio);
+        let width = width.min(height * ratio).min(w as f64 * 2.54 / 72.);
+        Self::Fixed(width, width / ratio)
+    }
+    pub fn bounds(self, table: bool) -> (f64, f64) {
+        let (w, h) = self.limits(1.);
+        (w, if table { h.min(4.) } else { h })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Inline {
     Text(String),
     Math(String, bool),
-    Image(String),
+    Image(String, ImageSize),
     Tikz(String),
 }
 #[derive(Clone, Debug)]
 pub enum Block {
     Title(String),
     Question(i64),
+    PageBreak,
     Heading(String),
     Para(Vec<Inline>),
     Figure(&'static str, Vec<Inline>),
@@ -262,7 +304,7 @@ fn inlines(s: &str) -> Result<Vec<Inline>> {
                 .filter(|c| c.get(0).unwrap().start() == 0)
                 .ok_or_else(|| fail("图片标记无效"))?;
             flush(&mut parts, &mut plain);
-            parts.push(Inline::Image(picture(&cap)));
+            parts.push(Inline::Image(picture(&cap), ImageSize::Body));
             pos += cap[0].len();
             continue;
         }
@@ -549,6 +591,7 @@ fn blanks(source: &str) -> Result<(String, Vec<String>)> {
     out += rest;
     Ok((out, keys))
 }
+pub const EXAM_STARTS: [usize; 4] = [1, 9, 12, 15];
 pub const TYPES: [&str; 4] = [
     "single_choice",
     "multi_choice",
@@ -631,20 +674,9 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
             "注意事项：请填写姓名与考号，按题号作答。".into(),
         )]));
     }
-    let mut preferred = if kind != "exam_19" {
-        p["section_order"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect()
-    } else {
-        vec![]
-    };
-    preferred.extend(TYPES.iter().map(|v| v.to_string()));
-    preferred.extend(order);
+    let preferred = section_types(kind, &p["section_order"], &p["question_types"], &order);
     let mut num = 1;
+    let mut pending_break = false;
     for ty in preferred {
         let Some(group) = groups.remove(&ty) else {
             continue;
@@ -652,7 +684,7 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
         let pos = TYPES.iter().position(|&v| v == ty);
         if kind == "exam_19" {
             let k = pos.unwrap();
-            num = [1, 9, 12, 15][k];
+            num = EXAM_STARTS[k];
             if group.len() > [8, 3, 3, 5][k] {
                 return Err(fail("题量超出 19 题固定模板的对应题型范围"));
             }
@@ -667,12 +699,19 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
                     .as_str()
             })
             .unwrap_or(&ty);
+        if std::mem::take(&mut pending_break) {
+            b.push(Block::PageBreak);
+        }
         b.push(Block::Heading(format!(
             "{label}（{}题，共{}分）",
             group.len(),
             group.iter().map(|x| x.2).sum::<i64>()
         )));
         for (q, it, score) in group {
+            if pending_break {
+                b.push(Block::PageBreak);
+            }
+            pending_break = page_break_after(it).map_err(fail)? && include_stems && !sheet;
             let edited = content_override(it).map_err(fail)?;
             let source = match edited {
                 Some(s) => s.to_owned(),
@@ -728,7 +767,7 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
                         } else if path.is_empty() {
                             return Err(local(fail("TikZ 超出安全范围且没有已保存预览图")));
                         } else if anchored.insert(path.clone()) {
-                            content.push(Block::Para(vec![Inline::Image(path)]));
+                            content.push(Block::Para(vec![Inline::Image(path, ImageSize::Single)]));
                         }
                     }
                 }
@@ -753,7 +792,10 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
                             .any(|a| a.rsplit('/').next() == path.rsplit('/').next())
                         && anchored.insert(path.to_owned())
                     {
-                        content.push(Block::Para(vec![Inline::Image(path.to_owned())]));
+                        content.push(Block::Para(vec![Inline::Image(
+                            path.to_owned(),
+                            ImageSize::Single,
+                        )]));
                     }
                 }
                 // Per-image overrides bind to the original upload key, not to
@@ -777,20 +819,25 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
                         .or_else(|| path.strip_prefix("static/uploads/"))
                         .unwrap_or(path)]
                 };
-                let size = |path: &str| match layout(path)["size"].as_str().unwrap_or(global) {
-                    "small" => 5.0,
-                    "medium" => 8.0,
-                    "large" => 10.5,
-                    _ => 5.0,
-                };
+                let detached=content.iter().rev().take_while(|block|matches!(block,Block::Para(items) if matches!(items.as_slice(),[Inline::Image(..)]))).count();
+                let tail = content.len() - detached;
                 let mut arranged = vec![];
-                for block in content {
+                for (index, block) in content.into_iter().enumerate() {
                     if let Block::Para(v) = block {
                         let alone = v.len() == 1;
                         let mut run = vec![];
-                        for item in v {
-                            if let Inline::Image(path) = &item {
+                        for mut item in v {
+                            if let Inline::Image(path, size) = &mut item {
                                 let l = layout(path);
+                                if index >= tail {
+                                    *size = if detached > 1 {
+                                        ImageSize::Group
+                                    } else if align == "right" {
+                                        ImageSize::Side
+                                    } else {
+                                        ImageSize::Single
+                                    };
+                                }
                                 if alone || l.is_object() {
                                     if !run.is_empty() {
                                         arranged.push(Block::Para(std::mem::take(&mut run)));
@@ -812,8 +859,15 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
                     }
                 }
                 super::render::visit(&mut arranged, |i| {
-                    if let Inline::Image(path) = i {
-                        *path = format!("{}|{path}", size(path));
+                    if let Inline::Image(path, size) = i {
+                        let preset = layout(path)["size"].as_str().unwrap_or(
+                            if matches!(size, ImageSize::Body) {
+                                "auto"
+                            } else {
+                                global
+                            },
+                        );
+                        *size = ImageSize::from_preset(preset, *size);
                     }
                 });
                 b.extend(arranged);
@@ -832,7 +886,7 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
                             answer.push(Block::Para(vec![Inline::Tikz(pic)]));
                         }
                     } else if !anchored && !path.is_empty() {
-                        answer.push(Block::Para(vec![Inline::Image(path)]));
+                        answer.push(Block::Para(vec![Inline::Image(path, ImageSize::Single)]));
                     } else if !code.is_empty() && path.is_empty() {
                         return Err(local(fail("答案图没有可用预览")));
                     }
@@ -873,7 +927,7 @@ pub fn build(p: &Value, qs: &[Value], teacher: bool, sheet: bool) -> Result<Docu
 }
 fn replace_image(blocks: &mut [Block], path: &str, code: &str) {
     super::render::visit(blocks, |i| {
-        if matches!(i,Inline::Image(s) if s==path) {
+        if matches!(i,Inline::Image(s,_) if s==path) {
             *i = Inline::Tikz(code.into());
         }
     });

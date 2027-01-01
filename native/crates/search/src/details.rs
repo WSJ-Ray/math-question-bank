@@ -86,14 +86,20 @@ pub fn sequence_map(conn: &Connection) -> rusqlite::Result<HashMap<i64, i64>> {
     let has_display_order = conn
         .prepare("SELECT display_order FROM questions LIMIT 0")
         .is_ok();
-    let order = if has_display_order
+    let custom = has_display_order
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM questions WHERE display_order IS NOT NULL)",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?;
+    let order = if custom
         && !conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM questions WHERE display_order IS NULL)",
             [],
             |r| r.get::<_, bool>(0),
         )? {
         "display_order,id"
-    } else if has_display_order {
+    } else if custom {
         "COALESCE(display_order,id),id"
     } else {
         "id"
@@ -108,6 +114,82 @@ pub fn sequence_map(conn: &Connection) -> rusqlite::Result<HashMap<i64, i64>> {
         ids.insert(row.get(0)?, ids.len() as i64 + 1);
     }
     Ok(ids)
+}
+
+/// Number a page and its resolved citations in the caller's snapshot. Count
+/// disjoint ranges of the display-order index (including ties), then accumulate
+/// the ranks. Big exports still enumerate the global order only once.
+pub fn sequences_for(
+    conn: &Connection,
+    ids: &[i64],
+    citations: bool,
+) -> rusqlite::Result<HashMap<i64, i64>> {
+    const LIMIT: usize = 500;
+    let mut requested: HashSet<_> = ids.iter().copied().collect();
+    if requested.is_empty() {
+        return Ok(HashMap::new());
+    }
+    if requested.len() > LIMIT {
+        return sequence_map(conn);
+    }
+    if citations
+        && conn
+            .prepare("SELECT target_question_id FROM question_references LIMIT 0")
+            .is_ok()
+    {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT DISTINCT target_question_id FROM question_references
+            WHERE source_question_id IN ({}) AND target_question_id IS NOT NULL
+            AND resolution_state='resolved' LIMIT {}",
+            placeholders(requested.len()),
+            LIMIT + 1
+        ))?;
+        let targets = stmt
+            .query_map(rusqlite::params_from_iter(requested.iter()), |r| {
+                r.get::<_, i64>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        requested.extend(targets);
+        if requested.len() > LIMIT {
+            return sequence_map(conn);
+        }
+    }
+    let custom = conn
+        .prepare("SELECT display_order FROM questions LIMIT 0")
+        .is_ok()
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM questions WHERE display_order IS NOT NULL)",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?;
+    let (key, explicit, legacy) = if custom {
+        (
+            "coalesce(display_order,id)",
+            "(SELECT count(*) FROM questions WHERE display_order>=lo AND display_order<hi
+           AND (display_order>lo OR id>=prev))
+          + (SELECT count(*) FROM questions WHERE display_order=hi AND id<=qid
+           AND id>=CASE WHEN lo=hi THEN prev ELSE -9223372036854775808 END) + ",
+            "display_order IS NULL AND",
+        )
+    } else {
+        ("id", "", "")
+    };
+    let mut stmt = conn.prepare(&format!(
+        "WITH targets AS (
+        SELECT id AS qid,{key} AS hi,lag({key},1,-9223372036854775808) OVER w AS lo,
+               lag(id,1,-9223372036854775808) OVER w AS prev
+          FROM questions WHERE id IN ({}) WINDOW w AS (ORDER BY {key},id)
+        )
+        SELECT qid,sum({explicit}(SELECT count(*) FROM questions WHERE {legacy}
+             id BETWEEN lo AND hi AND (id,id)>=(lo,prev) AND (id,id)<=(hi,qid)))
+             OVER w - row_number() OVER w + 1
+          FROM targets WINDOW w AS (ORDER BY hi,qid)",
+        placeholders(requested.len())
+    ))?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(requested), |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    rows.collect()
 }
 
 pub(crate) fn knowledge_points(
@@ -495,7 +577,7 @@ pub fn get_questions(
         .copied()
         .collect::<Vec<_>>();
     let sequences = if include_seq_num && !rows.is_empty() {
-        Some(sequence_map(conn)?)
+        Some(sequences_for(conn, ids, profile != "candidate")?)
     } else {
         None
     };
@@ -812,6 +894,46 @@ mod tests {
         )
         .unwrap();
         conn
+    }
+
+    #[test]
+    fn targeted_ranks_match_whole_order_including_citations_and_ties() {
+        let c = db();
+        c.execute_batch("CREATE INDEX positions ON questions(display_order);
+            WITH RECURSIVE seq(i) AS (VALUES(3) UNION ALL SELECT i+1 FROM seq WHERE i<1300)
+            INSERT INTO questions(id,content,display_order)
+                SELECT i,'合成题目',CASE WHEN i%3=1 THEN NULL ELSE i%17+1 END FROM seq WHERE i%11!=0;
+            INSERT INTO question_references(source_question_id,target_question_id,resolution_state)
+                VALUES(3,1000,'resolved'),(3,900,'unresolved');").unwrap();
+        for update in [
+            "",
+            "UPDATE questions SET display_order=5 WHERE display_order IS NULL",
+            "UPDATE questions SET display_order=NULL",
+        ] {
+            c.execute_batch(update).unwrap();
+            let all = sequence_map(&c).unwrap();
+            let page = sequences_for(&c, &[3, 3, 11, 23, 1299, 4040], true).unwrap();
+            assert_eq!(page.len(), 4);
+            for id in [3, 23, 1000, 1299] {
+                assert_eq!(page.get(&id), all.get(&id));
+            }
+            for stride in [1, 3, 5, 53, 499] {
+                let ids = (1..=1300).step_by(stride).collect::<Vec<_>>();
+                let ranks = sequences_for(&c, &ids, false).unwrap();
+                for id in ids {
+                    assert_eq!(ranks.get(&id), all.get(&id), "{update}, id {id}");
+                }
+            }
+            for number in [1, 2, 101, 1001, 1170, 1200] {
+                let q = crate::reader::Query {
+                    query: format!("#{number}"),
+                    ..Default::default()
+                };
+                let found = crate::reader::list(&c, &q).unwrap();
+                let expected = all.iter().find(|(_, n)| **n == number).map(|(id, _)| *id);
+                assert_eq!(found.items.first().and_then(|r| r["id"].as_i64()), expected);
+            }
+        }
     }
 
     #[test]

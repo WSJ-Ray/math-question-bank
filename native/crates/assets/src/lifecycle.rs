@@ -43,7 +43,10 @@ impl Retention {
             .join(format!("{relative}.json"));
         let anchor = assets.static_dir.parent().ok_or_else(files::invalid)?;
         for path in [&stored, &metadata] {
-            files::descend(anchor, path.parent().ok_or_else(files::invalid)?, create)?
+            match files::descend(anchor, path.parent().ok_or_else(files::invalid)?, create) {
+                Err(e) if !create && e.kind() == io::ErrorKind::NotFound => (),
+                other => other?,
+            }
         }
         Ok(Self {
             live,
@@ -54,6 +57,28 @@ impl Retention {
         })
     }
     fn verified(&self) -> io::Result<File> {
+        // An orphaned receipt or orphaned payload is damage. Only the
+        // absence of both is eligible for an explicit missing-image backup.
+        let present = |path: &Path| match path.symlink_metadata() {
+            Ok(m) if m.is_file() && !files::linked(&m) => Ok(true),
+            Ok(_) => Err(files::invalid()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        };
+        match (present(&self.stored)?, present(&self.metadata)?) {
+            (false, false) => return Err(io::ErrorKind::NotFound.into()),
+            (true, true) => (),
+            _ => return Err(files::invalid()),
+        }
+        self.open_pair().map_err(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                files::invalid()
+            } else {
+                e
+            }
+        })
+    }
+    fn open_pair(&self) -> io::Result<File> {
         let mut f = files::open(&self.stored)?;
         let meta: Value = serde_json::from_slice(&files::read(&self.metadata, 16384)?)?;
         if meta["schema_version"] != 1

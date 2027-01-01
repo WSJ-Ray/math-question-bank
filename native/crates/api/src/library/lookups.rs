@@ -174,42 +174,67 @@ pub(super) fn associated(c: &Connection, url: &str) -> Result<Value> {
     let target = number("question_id")?;
     let seq = number("seq_num")?;
     let exclude = number("exclude_id")?;
-    let keyword = text(&q, "q").trim();
-    let pattern = format!(
-        "%{}%",
-        keyword
-            .replace('/', "//")
-            .replace('%', "/%")
-            .replace('_', "/_")
-    );
-    let condition="(?1 IS NULL OR id=?1) AND (?2 IS NULL OR id<>?2) AND
-        (?3 IS NULL OR id=(SELECT id FROM questions ORDER BY coalesce(display_order,id),id LIMIT 1 OFFSET ?3-1)) AND
-        (?4='%%' OR content LIKE ?4 ESCAPE '/' OR source LIKE ?4 ESCAPE '/')";
-    let total: i64 = c.query_row(
-        &format!("SELECT COUNT(*) FROM questions WHERE {condition}"),
-        params![target, exclude, seq, pattern],
-        |r| r.get(0),
+    let requested = number("page")?.unwrap_or(1);
+    let (phrase, bindings) = mathbank_search::reader::literal_phrase(
+        c,
+        text(&q, "q"),
+        mathbank_search::reader::PhraseScope::Association,
     )?;
-    let pages = ((total + limit - 1) / limit).max(1);
-    let page = number("page")?.unwrap_or(1).min(pages);
+    let mut values = vec![target.into(), exclude.into(), seq.into()];
+    values.extend(bindings);
+    values.push((requested - 1).into());
     let custom = c.query_row(
         "SELECT EXISTS(SELECT 1 FROM questions WHERE display_order IS NOT NULL)",
         [],
         |r| r.get::<_, bool>(0),
     )?;
     let sort = if custom {
-        "coalesce(display_order,id)"
+        "coalesce(q.display_order,q.id)"
     } else {
-        "created_at"
+        "q.created_at"
     };
-    let mut stmt=c.prepare(&format!("SELECT id,question_type,substr(content,1,2048),
-        (SELECT count(*) FROM questions t WHERE (coalesce(t.display_order,t.id),t.id)<=(coalesce(q.display_order,q.id),q.id))
-        FROM questions q WHERE {condition} ORDER BY {sort} DESC,id DESC LIMIT ?5 OFFSET ?6"))?;
-    let items=stmt.query_map(params![target,exclude,seq,pattern,limit,(page-1)*limit],|r|{
-        let s=r.get::<_,String>(2)?;
-        let mut content=mathbank_search::strip_attribution(&s).split_whitespace().collect::<Vec<_>>().join(" ");
-        if content.chars().count()>180{content=content.chars().take(179).chain(['…']).collect()}
-        Ok(json!({"id":r.get::<_,i64>(0)?,"question_type":r.get::<_,Option<String>>(1)?,"content":content,"seq_num":r.get::<_,i64>(3)?}))
-    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    // Resolve the global sequence before filters. Evaluate image masking once
+    // for the count and the clamped page, then fetch only the selected labels.
+    let mut stmt = c.prepare(&format!(
+        "WITH hits AS MATERIALIZED (
+            SELECT q.id, row_number() OVER(ORDER BY {sort} DESC,q.id DESC) AS pos
+            FROM questions q WHERE (?1 IS NULL OR q.id=?1) AND (?2 IS NULL OR q.id<>?2)
+            AND (?3 IS NULL OR q.id=(SELECT id FROM questions ORDER BY coalesce(display_order,id),id LIMIT 1 OFFSET ?3-1))
+            AND {phrase}
+        ), bounds AS (
+            SELECT count(*) AS total, min(?,max(0,(count(*)-1)/{limit}))*{limit} AS start FROM hits
+        )
+        SELECT total,q.id,q.question_type,substr(q.content,1,2048)
+        FROM bounds LEFT JOIN hits ON pos>start AND pos<=start+{limit}
+        LEFT JOIN questions q ON q.id=hits.id ORDER BY pos"
+    ))?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
+    let mut total = 0i64;
+    let mut ids = Vec::new();
+    let mut items = Vec::new();
+    while let Some(row) = rows.next()? {
+        total = row.get(0)?;
+        let Some(id) = row.get::<_, Option<i64>>(1)? else {
+            continue;
+        };
+        let stem = row.get::<_, String>(3)?;
+        let mut content = mathbank_search::strip_attribution(&stem)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if content.chars().count() > 180 {
+            content = content.chars().take(179).chain(['…']).collect();
+        }
+        ids.push(id);
+        items.push(
+            json!({"id":id,"question_type":row.get::<_,Option<String>>(2)?,"content":content}),
+        );
+    }
+    let ranks = mathbank_search::details::sequences_for(c, &ids, false)?;
+    for (item, id) in items.iter_mut().zip(ids) {
+        item["seq_num"] = ranks.get(&id).ok_or_else(invalid).copied()?.into();
+    }
+    let pages = ((total + limit - 1) / limit).max(1);
+    let page = requested.min(pages);
     Ok(json!({"items":items,"page":page,"total":total,"page_size":limit,"total_pages":pages}))
 }

@@ -2343,6 +2343,7 @@ dependencies = [
  "form_urlencoded",
  "futures-executor",
  "futures-util",
+ "image",
  "mathbank-ai",
  "mathbank-assets",
  "mathbank-backup",
@@ -2389,6 +2390,7 @@ name = "mathbank-backup"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "flate2",
  "mathbank-assets",
  "mathbank-core",
  "mathbank-search",
@@ -2403,6 +2405,7 @@ dependencies = [
  "unicode-normalization",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

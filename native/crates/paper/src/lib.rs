@@ -22,6 +22,68 @@ pub const WORD_CONVERSION: Duration = Duration::from_secs(300);
 pub const RUNTIME_DOWNLOAD: Duration = Duration::from_secs(120);
 pub const RUNTIME_PROBE: Duration = Duration::from_secs(30);
 /// A local edit belongs to this paper item, never to the source question.
+pub fn page_break_after(item: &Value) -> std::result::Result<bool, &'static str> {
+    match item.get("page_break_after") {
+        None => Ok(false),
+        Some(Value::Bool(v)) => Ok(*v),
+        _ => Err("题后分页须为布尔值。"),
+    }
+}
+
+/// Type order is resolved before pagination, even for partially filled exams.
+pub fn section_types(
+    kind: &str,
+    preferred: &Value,
+    configured: &Value,
+    present: &[String],
+) -> Vec<String> {
+    let standard = model::TYPES.map(String::from);
+    if kind == "exam_19" {
+        return standard.into();
+    }
+    let mut seen = std::collections::HashSet::new();
+    preferred
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .chain(standard.iter().map(String::as_str))
+        .chain(
+            configured
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v["value"].as_str()),
+        )
+        .chain(present.iter().map(String::as_str))
+        .filter(|ty| !ty.is_empty() && seen.insert(*ty))
+        .map(str::to_owned)
+        .collect()
+}
+
+pub fn paper_numbers(
+    kind: &str,
+    preferred: &Value,
+    configured: &Value,
+    types: &[String],
+) -> Vec<Option<usize>> {
+    let mut numbers = vec![None; types.len()];
+    let mut next = 1;
+    for (index, ty) in section_types(kind, preferred, configured, types)
+        .iter()
+        .enumerate()
+    {
+        if kind == "exam_19" {
+            next = model::EXAM_STARTS[index];
+        }
+        for (pos, _) in types.iter().enumerate().filter(|(_, t)| *t == ty) {
+            numbers[pos] = Some(next);
+            next += 1;
+        }
+    }
+    numbers
+}
+
 pub fn content_override(item: &Value) -> std::result::Result<Option<&str>, &'static str> {
     match &item["content_override"] {
         Value::Null => Ok(None),
@@ -306,6 +368,7 @@ pub fn export(p: &Project, route: &str, payload: &Value, questions: &[Value]) ->
         };
         let title = payload["title"].as_str().unwrap_or("数学试卷");
         let safe = safe_filename(title);
+        let mut jobs = Vec::new();
         for teacher in modes {
             let label = if teacher {
                 "参考答案与解析"
@@ -352,14 +415,11 @@ pub fn export(p: &Project, route: &str, payload: &Value, questions: &[Value]) ->
                     if route != "pdf" {
                         contents.insert(format!("{label}.tex"), source.as_bytes().to_vec());
                     }
-                    if route != "tex" {
-                        let pdf = engine::pdf(stage.dir, &source).map_err(document)?;
-                        if route == "pdf" {
-                            bytes = Some(pdf);
-                            mime = "application/pdf";
-                        } else {
-                            contents.insert(format!("{label}.pdf"), pdf);
-                        }
+                    if route == "pdf" {
+                        bytes = Some(engine::pdf(stage.dir, &source).map_err(document)?);
+                        mime = "application/pdf";
+                    } else if route == "bundle" {
+                        jobs.push((label, source));
                     }
                 }
                 if !teacher && payload["paper_type"] == "exam_19" && (sheet || route != "pdf") {
@@ -369,16 +429,42 @@ pub fn export(p: &Project, route: &str, payload: &Value, questions: &[Value]) ->
                     if route != "pdf" {
                         contents.insert("答题卡.tex".into(), sheet_src.as_bytes().to_vec());
                     }
-                    if route != "tex" {
-                        let pdf = engine::pdf(stage.dir, &sheet_src).map_err(sheet_document)?;
-                        if route == "pdf" {
-                            bytes = Some(pdf);
-                            mime = "application/pdf";
-                        } else {
-                            contents.insert("答题卡.pdf".into(), pdf);
-                        }
+                    if route == "pdf" {
+                        bytes = Some(engine::pdf(stage.dir, &sheet_src).map_err(sheet_document)?);
+                        mime = "application/pdf";
+                    } else if route == "bundle" {
+                        jobs.push(("答题卡", sheet_src));
                     }
                 }
+            }
+        }
+        // Finish staging every asset before the compilers copy their inputs.
+        // Each PDF has a private sandbox. Join in document order for stable diagnostics.
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(3));
+        for chunk in jobs.chunks(workers) {
+            let results = std::thread::scope(|scope| {
+                let handles = chunk
+                    .iter()
+                    .map(|(label, source)| (*label, scope.spawn(|| engine::pdf(stage.dir, source))))
+                    .collect::<Vec<_>>();
+                handles
+                    .into_iter()
+                    .map(|(label, handle)| {
+                        (
+                            label,
+                            handle
+                                .join()
+                                .unwrap_or_else(|_| Err(fail("PDF 编译线程异常"))),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            });
+            for (label, result) in results {
+                let pdf = result.map_err(|mut e| {
+                    e.document = Some(label);
+                    e
+                })?;
+                contents.insert(format!("{label}.pdf"), pdf);
             }
         }
         rep["resources"] = json!(stage

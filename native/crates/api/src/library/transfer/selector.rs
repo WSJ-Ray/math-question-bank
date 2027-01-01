@@ -1,5 +1,8 @@
 use super::*;
-use mathbank_search::details;
+use mathbank_search::{
+    details,
+    reader::{literal_phrase, PhraseScope},
+};
 use rusqlite::params_from_iter;
 
 pub(super) fn only(v: &Value, fields: &str) -> Result<()> {
@@ -56,14 +59,15 @@ fn filtered(c: &Connection, v: &Value, limit: bool) -> Result<Vec<i64>> {
     if !v.is_null() {
         only(v,"search source_keywords compulsory chapter knowledge knowledge_point_codes knowledge_point_mode")?;
     }
-    let mut sql = "SELECT id FROM questions WHERE 1".to_owned();
+    let mut sql = "SELECT id FROM questions q WHERE 1".to_owned();
     let mut values = vec![];
     if let Some(search) = v.get("search") {
         let s = bounded(search, 200)?.trim();
         if !s.is_empty() {
-            sql.push_str(" AND (content LIKE ? ESCAPE '!' OR source LIKE ? ESCAPE '!' OR answer_markdown LIKE ? ESCAPE '!'
-                           OR review LIKE ? ESCAPE '!' OR tags LIKE ? ESCAPE '!')");
-            values.extend(vec![like(s); 5]);
+            let (predicate, bindings) = literal_phrase(c, s, PhraseScope::Sharing)?;
+            sql.push_str(" AND ");
+            sql.push_str(&predicate);
+            values.extend(bindings);
         }
     }
     let keywords = strings(v, "source_keywords", 200, 50)?;
@@ -72,14 +76,18 @@ fn filtered(c: &Connection, v: &Value, limit: bool) -> Result<Vec<i64>> {
             " AND ({})",
             vec!["source LIKE ? ESCAPE '!'"; keywords.len()].join(" OR ")
         ));
-        values.extend(keywords.iter().map(|s| like(s)));
+        values.extend(
+            keywords
+                .iter()
+                .map(|s| rusqlite::types::Value::Text(like(s))),
+        );
     }
     for k in ["compulsory", "chapter", "knowledge"] {
         if let Some(value) = v.get(k) {
             let s = bounded(value, 100)?;
             if !s.is_empty() {
                 sql.push_str(&format!(" AND category_{k}=?"));
-                values.push(s.to_owned());
+                values.push(s.to_owned().into());
             }
         }
     }
@@ -102,7 +110,7 @@ fn filtered(c: &Connection, v: &Value, limit: bool) -> Result<Vec<i64>> {
             ));
         }
         sql.push(')');
-        values.extend(codes);
+        values.extend(codes.into_iter().map(rusqlite::types::Value::Text));
     }
     sql.push_str(" ORDER BY coalesce(display_order,id),id");
     if limit {
@@ -217,7 +225,7 @@ pub(super) fn select(service: &Library, v: &Value, all: bool) -> Result<Value> {
     if size > 20 {
         return Err(bad_page());
     }
-    let seq = details::sequence_map(c)?;
+    let mut sequence = None;
     let mut missing = Vec::new();
     let ordered = if let Some(requested) = v.get("question_ids") {
         if !v["filters"].is_null() {
@@ -225,6 +233,7 @@ pub(super) fn select(service: &Library, v: &Value, all: bool) -> Result<Value> {
         }
         let mut ordered = ids(requested, true)
             .map_err(|_| selection_error("勾选题目须为不重复的正整数 ID 列表，最多 50000 道"))?;
+        let seq = details::sequences_for(c, &ordered, false)?;
         ordered.retain(|id| {
             if seq.contains_key(id) {
                 true
@@ -233,6 +242,7 @@ pub(super) fn select(service: &Library, v: &Value, all: bool) -> Result<Value> {
                 false
             }
         });
+        sequence = Some(seq);
         ordered
     } else {
         validate_filters(&v["filters"])?;
@@ -243,6 +253,10 @@ pub(super) fn select(service: &Library, v: &Value, all: bool) -> Result<Value> {
         .saturating_mul(size)
         .min(ordered.len());
     let page_ids = &ordered[start..(start + size).min(ordered.len())];
+    let seq = match sequence {
+        Some(seq) => seq,
+        None => details::sequences_for(c, page_ids, false)?,
+    };
     let mut items = Vec::new();
     let mut points = c.prepare(
         "SELECT k.code,k.name FROM question_knowledge_points r JOIN knowledge_points k

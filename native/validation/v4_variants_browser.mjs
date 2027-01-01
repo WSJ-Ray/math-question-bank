@@ -1,4 +1,4 @@
-// Manual Linux/Chromium smoke: node native/validation/v4_variants_browser.mjs.
+// Local Chromium smoke: node native/validation/v4_variants_browser.mjs.
 // Runs the shipped paper.js in a fresh local profile with synthetic HTTP responses.
 import {mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -58,8 +58,8 @@ try {
   </script></body>`;
   const file=join(dir,'smoke.html');writeFileSync(file,html);
   const profile=join(dir,'profile');
-  browser=spawn(process.env.CHROMIUM||'chromium',['--headless','--disable-gpu','--no-sandbox','--disable-dev-shm-usage','--no-first-run',
-    '--disable-background-networking','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
+  browser=spawn(process.env.CHROMIUM_PATH||process.env.CHROMIUM||'chromium',['--headless','--disable-gpu','--disable-dev-shm-usage','--no-first-run',
+    '--disable-background-networking','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore',windowsHide:true});
   let spawnError;browser.once('error',err=>{spawnError=err;});
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   let port;for(let i=0;i<200&&!port;i++){if(spawnError)throw spawnError;

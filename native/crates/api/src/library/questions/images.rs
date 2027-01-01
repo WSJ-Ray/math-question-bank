@@ -2,22 +2,17 @@ use super::*;
 use mathbank_assets::{reader, Assets};
 use mathbank_search::Input;
 fn spans(s: &str) -> Vec<std::ops::Range<usize>> {
-    static IMAGE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-        r#"(?i)(?:!\[[^\]\n]*\]\(\s*<?|\\includegraphics\*?\s*(?:\[[^\]]*\])?\s*\{|<img\b[^>]*?\bsrc\s*=\s*["']?)(/?static/uploads/[^>)}"'\s]+)"#
-    ).unwrap()
-    });
-    if !s.contains("static/uploads/") {
-        return vec![];
-    }
-    let masked = references::mask(s, false, false);
-    IMAGE
-        .captures_iter(&masked)
-        .filter(|cap| !references::escaped(s, cap.get(0).unwrap().start()))
-        .map(|cap| cap.get(1).unwrap().range())
+    mathbank_search::reader::image_spans(s, false)
+        .into_iter()
+        .filter(|(start, end)| {
+            s[*start..*end]
+                .trim_start_matches('/')
+                .starts_with("static/uploads/")
+        })
+        .map(|(start, end)| start..end)
         .collect()
 }
-fn collect_embedded(v: &Value, paths: &mut Vec<Value>) {
+pub(super) fn collect_embedded(v: &Value, paths: &mut Vec<Value>) {
     for field in ["review", "content", "answer_markdown"] {
         let s = text(v, field);
         for span in spans(s) {
@@ -61,7 +56,8 @@ pub(super) fn promote(
     for field in ["review", "content", "answer_markdown"] {
         let mut s = text(v, field).to_owned();
         for span in spans(&s).into_iter().rev() {
-            if let Some(replace) = map.get(&s[span.clone()]) {
+            let key = format!("/{}", s[span.clone()].trim_start_matches('/'));
+            if let Some(replace) = map.get(&key) {
                 s.replace_range(span, replace);
             }
         }
@@ -144,16 +140,8 @@ fn structured(v: &Value, k: &str, assets: &Assets) -> Result<Vec<Value>> {
 }
 pub(super) fn prepare(v: &mut Value, project: &Project, pixels: u64) -> Result<Input> {
     let mut paths = list(v, "image_paths")?;
-    let mut hidden = HashSet::new();
-    let mut answer_images = HashSet::new();
+    let mut signatures = HashMap::new();
     let assets = Assets::from(project);
-    let mut input = Input {
-        content: text(v, "content").to_owned(),
-        answer_markdown: text(v, "answer_markdown").to_owned(),
-        question_type: text(v, "question_type").to_owned(),
-        ..Default::default()
-    };
-    let mut answer_tikz = vec![];
     let mut legacy = text(v, "tikz_code").trim().to_owned();
     let mut reference = text(v, "tikz_reference_image_path").trim().to_owned();
     for k in ["content_tikz_assets", "answer_tikz_assets"] {
@@ -181,23 +169,12 @@ pub(super) fn prepare(v: &mut Value, project: &Project, pixels: u64) -> Result<I
             paths.push(path.into());
             if !src.is_empty() {
                 paths.push(src.into());
-                hidden.insert(src.to_owned());
-            }
-            if answer {
-                answer_images.insert(path.to_owned());
-                answer_tikz.extend(tikz(code));
-            } else {
-                input.tikz_signatures.extend(tikz(code))
             }
         }
         v[k] = items.into();
     }
     if !reference.is_empty() {
         paths.push(reference.clone().into());
-        hidden.insert(reference.clone());
-    }
-    if input.tikz_signatures.is_empty() {
-        input.tikz_signatures.extend(tikz(&legacy))
     }
     v["tikz_code"] = legacy.into();
     v["tikz_reference_image_path"] = reference.into();
@@ -213,19 +190,10 @@ pub(super) fn prepare(v: &mut Value, project: &Project, pixels: u64) -> Result<I
         if normalized.contains(&url) {
             continue;
         }
-        let answer = input.answer_markdown.contains(&url);
-        if !hidden.contains(&url)
-            && !answer
-            && (!text(v, "review").contains(&url) || input.content.contains(&url))
-        {
-            input.visible_image_signatures.push(signature.clone());
-        }
-        if answer || answer_images.contains(&url) {
-            input.answer_asset_signatures.push(signature)
-        }
+        signatures.insert(url.clone(), signature);
         normalized.push(url);
     }
-    input.answer_asset_signatures.extend(answer_tikz);
     v["image_paths"] = normalized.into();
-    Ok(input)
+    duplicates::with_signatures(v, |url| signatures.get(url).cloned().ok_or_else(invalid))
+        .map(|(input, _)| input)
 }

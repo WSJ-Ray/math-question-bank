@@ -396,7 +396,9 @@ fn render_crops(
     raw: &ffi::PageOutput,
     t: &Transcript,
 ) -> Result<(Vec<Crop>, Vec<Value>), String> {
-    let mut crops = Vec::new();
+    // Each invocation owns one verified document, page and fixed DPI.
+    // Duplicated rectangles retain independent figure IDs and quota accounting.
+    let mut crops: Vec<Crop> = Vec::new();
     let bounds = raw.bounds;
     let mut total = raw.data.len();
     for q in &t.questions {
@@ -411,17 +413,24 @@ fn render_crops(
                 xmin + w * (b[2] as f32 / 1000.),
                 ymin + h * (b[3] as f32 / 1000.),
             ];
-            let crop = doc.page(index, 144, Some(bbox))?;
-            total += crop.data.len();
+            let (bytes, pixels, digest) = if let Some(prior) = crops.iter().find(|c| c.bbox == bbox)
+            {
+                (prior.bytes.clone(), prior.pixels, prior.sha.clone())
+            } else {
+                let crop = doc.page(index, 144, Some(bbox))?;
+                let digest = sha(&crop.data);
+                (crop.data, crop.pixels, digest)
+            };
+            total += bytes.len();
             if total > MAX_PNG {
                 return Err("PDF_REVIEW_IMAGE_LIMIT".into());
             }
             crops.push(Crop {
                 id: format!("p{}-q{}-f{}", index, q.number, i + 1),
-                sha: sha(&crop.data),
-                bytes: crop.data,
+                sha: digest,
+                bytes,
                 bbox,
-                pixels: crop.pixels,
+                pixels,
             });
         }
     }

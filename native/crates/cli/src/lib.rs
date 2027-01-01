@@ -292,7 +292,24 @@ fn archive_error(error: mathbank_backup::Failure) -> Error {
     eprintln!("{error}");
     Error::Database
 }
-const TOP_HELP:&str="MathBank 原生工具（隔离试用）\n\n用法：mathbank <命令> [参数]\n  search <绝对题库目录>      兼容旧 Python CLI 的只读检索；用 search --help 查看检索参数\n  serve <绝对隔离库目录>     可选的本机网页服务；用 serve --help 查看参数\n  mcp <绝对隔离库目录>        显式启用只读 MCP 标准输入输出；不监听网络\n  mcp-config <绝对隔离库目录> <客户端>   打印手动设置，不保存配置\n  agent-search / get / assets / knowledge-points / capabilities   Agent 只读 JSON\n  inspect / verify-db / migrate-copy    检查或迁移为独立副本\n  backup / verify-backup / restore-copy   备份与独立副本恢复\n  share-export / share-import / share-inspect / derive / external   隔离维护\n";
+const TOP_HELP: &str = "MathBank 原生工具（隔离试用）
+
+用法：mathbank <命令> [参数]
+  search <绝对题库目录>      只读检索，参数见 search --help
+  serve <绝对隔离库目录>     本机网页服务，参数见 serve --help
+  mcp <绝对隔离库目录>        只读 MCP 标准输入输出，不监听网络
+  mcp-config <绝对隔离库目录> <客户端>   打印手动设置，不保存配置
+  agent-search / get / assets / knowledge-points / capabilities   Agent 只读 JSON
+  inspect / verify-db / migrate-copy    检查或迁移为独立副本
+  backup <隔离库> <新ZIP>   创建独立完整备份
+  backup-tick <关闭的隔离库>   检查当日恢复点并轮转自动备份
+  backup-checkpoint <增量目录> <已核验ZIP>   创建手工检查点
+  backup-materialize <增量目录> <检查点ID> <新ZIP>   重建独立备份
+  verify-backup <ZIP>   核验数据库和引用附件
+  restore-copy <独立容器> <ZIP>   仅恢复到新副本
+  share-export / share-import / share-inspect / derive / external   隔离维护
+备份目录和文件请使用绝对路径。
+";
 pub use mcp::setup::client_config as mcp_client_config;
 
 /// Start only the two headless MCP modes. The first argument is the subcommand,

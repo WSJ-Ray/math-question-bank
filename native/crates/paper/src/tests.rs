@@ -96,8 +96,25 @@ fn raster_word_text_and_tables_require_no_optional_components() {
     let dir = tempfile::tempdir().unwrap();
     let p = mathbank_storage::native_library::create(&dir.path().join("new-bank")).unwrap();
     let q = json!({"id":1,"question_type":"detailed_answer","content":"甲&乙 < 丙。\n\n|一|二|\n|---|---|\n|三|四|","answer_markdown":"PRIVATE"});
-    let options = json!({"title":"语文无公式","as_single_docx":true,"formula_mode":"raster","questions":[{"id":1,"solution_space_lines":2}]});
-    let out = export(&p, "word", &options, &[q]).unwrap();
+    let options = json!({"title":"语文无公式","as_single_docx":true,"formula_mode":"raster","questions":[{"id":1,"solution_space_lines":2,"page_break_after":true},{"id":2,"page_break_after":true}]});
+    let qs = [
+        q,
+        json!({"id":2,"question_type":"detailed_answer","content":"SECOND"}),
+    ];
+    let out = export(&p, "word", &options, &qs).unwrap();
+    let breaks = |opts: &Value, teacher| {
+        build(opts, &qs, teacher, false)
+            .unwrap()
+            .blocks
+            .iter()
+            .filter(|b| matches!(b, model::Block::PageBreak))
+            .count()
+    };
+    assert_eq!(breaks(&options, false), 1);
+    assert_eq!(breaks(&options, true), 1);
+    let mut answers = options.clone();
+    answers["answer_mode"] = "answers_only".into();
+    assert_eq!(breaks(&answers, true), 0);
     assert_eq!(out.native, 0);
     assert_eq!(out.fallback, 0);
     let mut ar = zip::ZipArchive::new(Cursor::new(out.bytes)).unwrap();
@@ -106,6 +123,8 @@ fn raster_word_text_and_tables_require_no_optional_components() {
     use std::io::Read;
     body.take(1 << 20).read_to_string(&mut xml).unwrap();
     assert!(xml.contains("甲&amp;乙") && xml.contains("&lt;") && !xml.contains("PRIVATE"));
+    assert_eq!(xml.matches("<w:pageBreakBefore/>").count(), 1);
+    assert!(!xml.contains("P9PageBreak"));
     assert!(xml.contains("<w:tbl>") && xml.contains("11906") && xml.contains("w:keepNext"));
     let mut reader = quick_xml::Reader::from_str(&xml);
     while !matches!(reader.read_event().unwrap(), quick_xml::events::Event::Eof) {}
@@ -158,4 +177,90 @@ fn v4_paper_stem_and_teacher_mode_stay_local_to_the_paper() {
         assert!(build(&p, &qs, false, false).is_err());
     }
     assert_eq!(qs[0]["content"], "BANK ORIGINAL");
+}
+
+#[test]
+fn number_before_slicing_a_partial_exam() {
+    let kinds = [
+        "detailed_answer",
+        "single_choice",
+        "custom",
+        "multi_choice",
+        "single_choice",
+    ]
+    .map(String::from);
+    assert_eq!(
+        paper_numbers("exam_19", &Value::Null, &Value::Null, &kinds),
+        [Some(15), Some(1), None, Some(9), Some(2)]
+    );
+    assert_eq!(
+        paper_numbers(
+            "quiz",
+            &json!(["custom", "multi_choice"]),
+            &Value::Null,
+            &kinds
+        ),
+        [Some(5), Some(3), Some(1), Some(2), Some(4)]
+    );
+}
+
+#[test]
+#[ignore = "requires installed XeLaTeX, Pandoc and pdftotext"]
+fn upstream_bundle_and_editable_word_page_breaks() {
+    use std::io::Read;
+    let temp = tempfile::tempdir().unwrap();
+    let project =
+        mathbank_storage::native_library::create(&temp.path().join("synthetic-paper")).unwrap();
+    let uploads = project.root().join("static/uploads");
+    std::fs::create_dir_all(&uploads).unwrap();
+    image::RgbImage::new(400, 200)
+        .save(uploads.join("fixture.png"))
+        .unwrap();
+    let qs = [
+        json!({"id":1,"question_type":"single_choice","content":"FIRST $x^2$\n\n![示意图](/static/uploads/fixture.png)","image_layouts":{"fixture.png":{"size":"small","align":"center"}},"answer_markdown":"TEACHER"}),
+        json!({"id":2,"question_type":"detailed_answer","content":"SECOND $x+2$","answer_markdown":"PRIVATE"}),
+    ];
+    let mut opts = json!({"paper_type":"exam","title":"分页验证","questions":[{"id":1,"score":0,"page_break_after":true},{"id":2,"solution_space_lines":0,"page_break_after":true}],"as_single_docx":true});
+    let bundle = export(&project, "bundle", &opts, &qs).unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bundle.bytes)).unwrap();
+    for teacher in [false, true] {
+        let name = if teacher {
+            "参考答案与解析"
+        } else {
+            "试卷正文"
+        };
+        let mut pdf = Vec::new();
+        archive
+            .by_name(&format!("{name}.pdf"))
+            .unwrap()
+            .read_to_end(&mut pdf)
+            .unwrap();
+        let file = temp.path().join(format!("{teacher}.pdf"));
+        std::fs::write(&file, pdf).unwrap();
+        let out = std::process::Command::new("pdftotext")
+            .arg(file)
+            .arg("-")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let text = String::from_utf8(out.stdout).unwrap();
+        let pages: Vec<_> = text.trim_end().split('\x0c').collect();
+        assert_eq!(pages.len(), 2);
+        assert!(pages[0].contains("FIRST") && pages[1].contains("SECOND"));
+        assert_eq!(text.contains("PRIVATE"), teacher);
+        opts["include_answers"] = teacher.into();
+        let docx = export(&project, "word", &opts, &qs).unwrap();
+        let mut doc = zip::ZipArchive::new(Cursor::new(docx.bytes)).unwrap();
+        let mut xml = String::new();
+        doc.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert_eq!(xml.matches("<w:pageBreakBefore/>").count(), 1);
+        assert!(xml.contains("<m:oMath") && !xml.contains("P9PageBreak"));
+        assert_eq!(xml.contains("PRIVATE"), teacher);
+        assert!(xml.contains("<w:drawing>"));
+        assert!(xml.contains(r#"w:left="1440""#));
+        assert!(doc.file_names().any(|name| name.starts_with("word/media/")));
+    }
 }

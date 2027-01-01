@@ -1821,7 +1821,11 @@
                                 <label for="libraryImportFile">选择题库分享包</label>
                                 <input id="libraryImportFile" type="file" accept=".zip,application/zip" onchange="onLibraryImportFileChange()" aria-describedby="libraryImportHelp libraryImportRepeatNote" class="block min-h-[44px] w-full min-w-0 text-xs text-slate-600 dark:text-slate-300">
                             </div>
-                            <p id="libraryImportRepeatNote" class="mb-transfer-import-note"><i class="fa-solid fa-circle-info" aria-hidden="true"></i><span>同一份 ZIP 已导入时会提示确认，即使文件改了名。确认后追加包内全部题目，跳过逐题查重。写入前会自动备份，旧题缺图会记录并提示。</span></p>
+                            <div class="mb-transfer-backup">
+                                <p id="libraryBackupState" role="status" class="mb-transfer-import-help">正在读取自动备份状态…</p>
+                                <button type="button" id="libraryBackupRefresh" class="glass-btn" onclick="refreshLibraryBackupStatus()">刷新备份状态</button>
+                            </div>
+                            <p id="libraryImportRepeatNote" class="mb-transfer-import-note"><i class="fa-solid fa-circle-info" aria-hidden="true"></i><span>同一份 ZIP 再次导入需确认，确认后追加全部题目，跳过逐题查重。导入前会核验当日恢复点。各批次与自动备份共用该恢复点，时间可能早于首次导入。要保留批次之间的改动，请另做完整备份。</span></p>
                             <div id="libraryImportRepeatLabel" class="hidden mb-transfer-repeat flex-wrap">
                                 <label class="flex items-center gap-2 min-h-[44px]"><input id="libraryImportRepeatConfirm" type="checkbox" onchange="if (this.checked) decideLibraryImportConfirmation(true)"><span>勾选即继续导入，再次新增包内全部题目</span></label>
                                 <button id="libraryImportRepeatCancel" type="button" class="glass-btn min-h-[44px]" onclick="decideLibraryImportConfirmation(false)">取消本次导入</button>
@@ -2567,6 +2571,7 @@
     <script src="/static/js/api.js"></script>
     <script src="/static/js/knowledge-points.js"></script>
     <script src="/static/js/editor.js"></script>
+    <script src="/static/js/math-render.js"></script>
     <script src="/static/js/ocr.js"></script>
     <script src="/static/js/import.js"></script>
     <script src="/static/js/document-import-session.js"></script>

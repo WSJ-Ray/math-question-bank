@@ -6,10 +6,19 @@ use crate::{
 };
 use rusqlite::{Connection, Result};
 use serde_json::{json, Value as Json};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 /// A route not owned by the reader must be dispatched intact by the caller.
 pub fn request(c: &Connection, path: &str, active: &str) -> Result<Option<Json>> {
+    request_cached(c, path, active, None)
+}
+pub fn request_cached(
+    c: &Connection,
+    path: &str,
+    active: &str,
+    cache: Option<(&mut reader::SearchCache, (u64, i64))>,
+) -> Result<Option<Json>> {
     let (route, params) = path.split_once('?').unwrap_or((path, ""));
     if let Some(id) = route
         .strip_prefix("/api/questions/")
@@ -94,10 +103,19 @@ pub fn request(c: &Connection, path: &str, active: &str) -> Result<Option<Json>>
     if q.query.is_empty() {
         q.query = fallback_search;
     }
-    list(c, &q, paginated).map(Some)
+    let ids = cache.and_then(|(cache, stamp)| cache.candidates(c, stamp, &q));
+    list_filtered(c, &q, paginated, ids).map(Some)
 }
 
 pub fn list(c: &Connection, query: &Query, paginated: bool) -> Result<Json> {
+    list_filtered(c, query, paginated, None)
+}
+fn list_filtered(
+    c: &Connection,
+    query: &Query,
+    paginated: bool,
+    ids: Option<String>,
+) -> Result<Json> {
     if !matches!(query.knowledge_point_role.as_str(), "main" | "all")
         || !matches!(query.knowledge_point_status.as_str(), "confirmed" | "all")
     {
@@ -116,8 +134,17 @@ pub fn list(c: &Connection, query: &Query, paginated: bool) -> Result<Json> {
         q.page = 1;
         q.page_size = 100;
     }
-    let mut page = reader::list(c, &q)?;
-    let seq = details::sequence_map(c)?;
+    let mut page = reader::filtered_list(c, &q, ids.clone())?;
+    let seq = if paginated {
+        let page_ids = page
+            .items
+            .iter()
+            .filter_map(|r| r["id"].as_i64())
+            .collect::<Vec<_>>();
+        details::sequences_for(c, &page_ids, true)?
+    } else {
+        details::sequence_map(c)?
+    };
     project(
         c,
         &mut page.items,
@@ -131,7 +158,7 @@ pub fn list(c: &Connection, query: &Query, paginated: bool) -> Result<Json> {
     }
     while u64::from(q.page) < page.total_pages {
         q.page += 1;
-        let mut chunk = reader::list(c, &q)?;
+        let mut chunk = reader::filtered_list(c, &q, ids.clone())?;
         project(
             c,
             &mut chunk.items,
@@ -150,19 +177,51 @@ pub fn paper_rows(c: &Connection, ids: &[i64], version: &str) -> Result<Vec<Json
     if ids.len() > 30 {
         return Err(rusqlite::Error::InvalidQuery);
     }
+    if ids.iter().any(|id| *id < 1)
+        || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    paper_batch(c, ids, version)
+}
+
+/// One sequence map per paper. Preserve requested order and repeated basket
+/// entries, omitting absent IDs as in the individual question endpoint.
+pub fn paper_batch(c: &Connection, ids: &[i64], version: &str) -> Result<Vec<Json>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut rows = details::read_rows(c, ids)?;
-    project(
-        c,
-        &mut rows,
-        version,
-        true,
-        false,
-        &details::sequence_map(c)?,
-    )?;
-    Ok(rows)
+    let sequence = details::sequences_for(c, ids, true)?;
+    let mut out = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(100) {
+        let mut counts = HashMap::new();
+        let mut unique = Vec::new();
+        for &id in chunk {
+            let n = counts.entry(id).or_insert(0);
+            if *n == 0 {
+                unique.push(id);
+            }
+            *n += 1;
+        }
+        let mut rows = details::read_rows(c, &unique)?;
+        project(c, &mut rows, version, true, false, &sequence)?;
+        let mut by_id: HashMap<_, _> = rows
+            .into_iter()
+            .map(|row| (row["id"].as_i64().unwrap_or_default(), row))
+            .collect();
+        for id in chunk {
+            let n = counts.get_mut(id).unwrap();
+            *n -= 1;
+            if let Some(row) = if *n == 0 {
+                by_id.remove(id)
+            } else {
+                by_id.get(id).cloned()
+            } {
+                out.push(row);
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub fn get(c: &Connection, id: i64, version: &str) -> Result<Option<Json>> {
@@ -170,15 +229,72 @@ pub fn get(c: &Connection, id: i64, version: &str) -> Result<Option<Json>> {
     if rows.is_empty() {
         return Ok(None);
     }
+    // Bind the edit to the saved values, including hidden image references.
+    // A sequence change, paper use or a figure alignment autosave must not
+    // invalidate an open editor. The active textbook has its own guard.
+    let mut revision = Sha256::new();
+    for field in [
+        "id",
+        "created_at",
+        "content",
+        "answer_markdown",
+        "review",
+        "question_type",
+        "difficulty",
+        "source",
+        "tags",
+        "image_paths",
+        "image_layouts",
+        "tikz_code",
+        "content_tikz_assets",
+        "answer_tikz_assets",
+        "tikz_reference_image_path",
+    ] {
+        serde_json::to_writer(&mut revision, &rows[0][field]).expect("JSON value");
+        revision.update([0]);
+    }
     project(
         c,
         &mut rows,
         version,
         true,
         false,
-        &details::sequence_map(c)?,
+        &details::sequences_for(c, &[id], true)?,
     )?;
-    Ok(rows.pop())
+    let mut row = rows.pop().unwrap();
+    let mut mappings: Vec<_> = row["curriculum_mappings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                &item["version_code"],
+                &item["compulsory"],
+                &item["chapter"],
+                &item["knowledge"],
+                &item["sub_knowledge"],
+            )
+        })
+        .collect();
+    mappings.sort_by_key(|m| m.0.as_str());
+    serde_json::to_writer(&mut revision, &(&row["knowledge_points"], &mappings))
+        .expect("JSON values");
+    // Older questions may have only the three mirrored columns. Bind any
+    // values that are not already covered by the active textbook mapping.
+    // Switching between two in-sync mappings leaves the revision unchanged.
+    let mirror = (
+        &row["category_compulsory"],
+        &row["category_chapter"],
+        &row["category_knowledge"],
+    );
+    if !mappings
+        .iter()
+        .any(|&(code, book, chapter, topic, _)| code == version && (book, chapter, topic) == mirror)
+    {
+        serde_json::to_writer(&mut revision, &mirror).expect("JSON values");
+    }
+    row["edit_revision"] = format!("{:x}", revision.finalize()).into();
+    Ok(Some(row))
 }
 
 fn decode(row: &Json, key: &str, default: Json) -> Json {

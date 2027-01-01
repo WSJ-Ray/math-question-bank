@@ -211,6 +211,10 @@ pub(super) fn public_task(state: &Value) -> Value {
                 "archive_sha256",
                 "staged_task_id",
                 "active_task_id",
+                "backup",
+                "backup_path",
+                "backup_warnings",
+                "active_version_code",
             ],
         );
     }
@@ -229,6 +233,7 @@ pub(super) fn public_task(state: &Value) -> Value {
                 &[
                     "imported_count",
                     "image_count",
+                    "backup",
                     "backup_path",
                     "active_version_code",
                     "backup_warnings",

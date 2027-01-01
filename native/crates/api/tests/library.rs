@@ -94,6 +94,210 @@ fn post(s: &Library, v: &Value) -> Value {
 fn get(s: &Library, path: &str) -> Value {
     s.request("GET", path, &Value::Null, None).unwrap()
 }
+
+#[test]
+fn visible_phrase_filters_agree_for_association_share_and_source() {
+    let (_lab, root, s) = setup();
+    for (stem, source) in [
+        ("题目甲", "卷_甲 100%"),
+        ("另一题 hidden-name", "卷乙甲 100分"),
+        ("另一道题", "其他"),
+        ("演示文字", "其他"),
+    ] {
+        let mut q = form(stem);
+        q["source"] = source.into();
+        post(&s, &q);
+    }
+    // Include saved historical markup without creating or opening real images.
+    let db = rusqlite::Connection::open(root.database()).unwrap();
+    db.execute(
+        "UPDATE questions SET content=? WHERE id=1",
+        ["题目 ![图上文字](/static/uploads/hidden-name.png)"],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE questions SET answer_markdown=? WHERE id=2",
+        ["代码示范 `![](/static/uploads/sample-7.png)`"],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE questions SET review=? WHERE id=3",
+        [r#"<img src="/static/uploads/sample-7.png">"#],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE questions SET content=? WHERE id=4",
+        [r"题图 \IncludeGraphics[width=4cm]{/static/uploads/hidden-name.png}"],
+    )
+    .unwrap();
+    drop(db);
+    for phrase in ["卷_甲", "100%25"] {
+        let path = format!("/api/questions?source={phrase}");
+        assert_eq!(get(&s, &path).as_array().unwrap().len(), 1);
+        assert_eq!(get(&s, &format!("{path}&page=1"))["total"], 1);
+        assert_eq!(get(&s, &path)[0]["id"], 1);
+    }
+    for (term, id) in [
+        ("hidden-name", 2),
+        ("图上文字", 1),
+        ("卷_甲", 1),
+        ("题图", 4),
+    ] {
+        let result = get(
+            &s,
+            &format!("/api/questions/association-candidates?q={term}&page=40&page_size=1"),
+        );
+        assert_eq!(result["total"], 1, "{term}");
+        assert_eq!(result["page"], 1);
+        assert_eq!(result["items"][0]["id"], id);
+        assert_eq!(result["items"][0]["seq_num"], id);
+    }
+    let associations = |suffix: &str| {
+        get(
+            &s,
+            &format!("/api/questions/association-candidates?{suffix}"),
+        )
+    };
+    assert_eq!(associations("seq_num=2&exclude_id=2")["total"], 0);
+    assert_eq!(associations("q=sample-7")["total"], 0);
+    assert_eq!(associations("q=hidden-name&seq_num=1")["total"], 0);
+    assert_eq!(associations("seq_num=2")["items"][0]["id"], 2);
+    let select = |route: &str, term: &str| {
+        let r = s.dispatch(
+            "POST",
+            &format!("/api/library-transfer/{route}"),
+            "application/json",
+            json!({"filters":{"search":term}}).to_string().into_bytes(),
+            None,
+        );
+        assert_eq!(r.status, 200);
+        serde_json::from_slice::<Value>(&r.body).unwrap()
+    };
+    for (term, id) in [
+        ("sample-7", 2),
+        ("图上文字", 1),
+        ("hidden-name", 2),
+        ("卷_甲 100%", 1),
+    ] {
+        assert_eq!(select("select-ids", term)["ids"], json!([id]));
+        let preview = select("preview", term);
+        assert_eq!(preview["total"], 1);
+        assert_eq!(preview["items"][0]["id"], id);
+    }
+    for term in ["#1", "卷_甲 图上文字", "题图 其他"] {
+        assert_eq!(select("select-ids", term)["total"], 0);
+    }
+}
+
+#[test]
+fn edit_preserves_omitted_fields_and_rejects_a_stale_editor() {
+    let (_lab, root, s) = setup();
+    let path = "/api/questions/1";
+    let mut original = form("解方程 $x + 3 = 5$");
+    original["difficulty"] = "challenge".into();
+    original["answer_markdown"] = "$x=2$".into();
+    original["source"] = "合成例题".into();
+    original["tags"] = "代数".into();
+    original["review"] = "验算".into();
+    original["category_compulsory"] = "必修一".into();
+    original["knowledge_points"] =
+        json!([{"code":"1015","role":"auxiliary","status":"suggested","evidence":{"page":2}}]);
+    original["sub_knowledge"] =
+        json!([{"compulsory":"必修一","chapter":"集合","knowledge":"含义"}]);
+    let first = post(&s, &original);
+    let token = &first["edit_revision"];
+    assert_eq!(token.as_str().unwrap().len(), 64);
+    assert_eq!(get(&s, path)["edit_revision"], *token);
+    s.request(
+        "POST",
+        "/api/questions/1/figure_layout",
+        &json!({"figure_align":"center","figure_size":"small"}),
+        None,
+    )
+    .unwrap();
+    rusqlite::Connection::open(root.database())
+        .unwrap()
+        .execute(
+            "UPDATE questions SET usage_count=2, display_order=33 WHERE id=1",
+            [],
+        )
+        .unwrap();
+    assert_eq!(get(&s, path)["edit_revision"], *token);
+    let mut patch = json!({"content":"求解 $x + 3 = 5$", "question_type":"detailed_answer",
+        "expected_edit_revision":token, "expected_version_code":"A"});
+    assert_eq!(
+        s.request("POST", "/api/questions", &patch, None)
+            .unwrap_err()
+            .0,
+        422
+    );
+    let receipt = s.request("PUT", path, &patch, None).unwrap();
+    let saved = get(&s, path);
+    assert_ne!(saved["edit_revision"], *token);
+    assert_eq!(receipt["question"]["edit_revision"], saved["edit_revision"]);
+    for key in [
+        "difficulty",
+        "answer_markdown",
+        "source",
+        "tags",
+        "review",
+        "category_compulsory",
+        "knowledge_points",
+        "sub_knowledge",
+    ] {
+        assert_eq!(saved[key], first[key], "{key}");
+    }
+    assert_eq!(saved["figure_size"], "small");
+    assert_eq!(saved["figure_align"], "center");
+    assert_eq!(saved["figure_align_custom"], true);
+    patch["review"] = "".into();
+    let err = s.request("PUT", path, &patch, None).unwrap_err();
+    assert_eq!(err.0, 409);
+    assert_eq!(err.1["code"], "edit_revision_conflict");
+    assert_eq!(get(&s, path), saved);
+    patch["expected_edit_revision"] = saved["edit_revision"].clone();
+    patch["difficulty"] = "".into();
+    assert_eq!(s.request("PUT", path, &patch, None).unwrap_err().0, 422);
+    patch["difficulty"] = "normal".into();
+    patch["knowledge_points"] = json!([]);
+    let second = s.request("PUT", path, &patch, None).unwrap();
+    assert_eq!(second["question"]["review"], "");
+    assert_eq!(second["question"]["knowledge_points"], json!([]));
+    assert_eq!(second["question"]["difficulty"], "normal");
+    assert_ne!(second["question"]["edit_revision"], saved["edit_revision"]);
+    patch["expected_edit_revision"] = second["question"]["edit_revision"].clone();
+    rusqlite::Connection::open(root.database())
+        .unwrap()
+        .execute("UPDATE question_sub_knowledge SET knowledge='修改细分'", [])
+        .unwrap();
+    assert_eq!(s.request("PUT", path, &patch, None).unwrap_err().0, 409);
+}
+#[test]
+fn edit_revision_protects_unmapped_and_out_of_sync_classification() {
+    let (_lab, root, s) = setup();
+    let path = "/api/questions/1";
+    let mut item = form("合成题目，求函数的定义域。");
+    item["category_compulsory"] = "必修一".into();
+    item["category_chapter"] = "函数".into();
+    post(&s, &item);
+    let db = rusqlite::Connection::open(root.database()).unwrap();
+    for (unmapped, chapter) in [(false, "人工修订的章节"), (true, "旧库中的章节")] {
+        if unmapped {
+            db.execute("DELETE FROM question_curriculums WHERE question_id=1", [])
+                .unwrap();
+        }
+        item["expected_edit_revision"] = get(&s, path)["edit_revision"].clone();
+        db.execute(
+            "UPDATE questions SET category_chapter=? WHERE id=1",
+            [chapter],
+        )
+        .unwrap();
+        let error = s.request("PUT", path, &item, None).unwrap_err();
+        assert_eq!(error.0, 409);
+        assert_eq!(error.1["code"], "edit_revision_conflict");
+        assert_eq!(get(&s, path)["category_chapter"], chapter);
+    }
+}
 #[test]
 fn sharing_tasks_are_idempotent_across_retries_and_restarts() {
     let (_lab, root, s) = setup();
@@ -165,12 +369,20 @@ fn sharing_tasks_are_idempotent_across_retries_and_restarts() {
     let status = check(&s, id);
     assert_eq!(status["status"], "completed", "{status}");
     assert_eq!(status["result"]["imported_count"], 1);
+    let backup = &status["result"]["backup"];
+    assert!(uuid::Uuid::parse_str(backup.as_str().unwrap()).is_ok());
+    let relative = status["result"]["backup_path"].as_str().unwrap();
+    assert!(relative.starts_with(".system_generated/automatic-backup-v4/incremental/snapshots/"));
+    assert!(root.root().join(relative).is_file());
+    assert_eq!(status["result"]["backup_warnings"], json!([]));
     let repeat = "48ff8921-af9f-4674-8c84-2ffb2ef10bce";
     assert_eq!(submit(&s, repeat).status, 202);
     assert_eq!(check(&s, repeat)["status"], "awaiting_confirmation");
     let path = format!("/api/library-transfer/tasks/{repeat}/confirm-import");
     assert_eq!(s.dispatch("POST", &path, "", vec![], None).status, 202);
-    assert_eq!(check(&s, repeat)["status"], "completed");
+    let repeated = check(&s, repeat);
+    assert_eq!(repeated["status"], "completed");
+    assert_eq!(&repeated["result"]["backup"], backup);
     assert_eq!(s.dispatch("POST", &path, "", vec![], None).status, 200);
     let cancel = "306c22ca-4d16-48c1-81c8-91af00aa56a1";
     assert_eq!(submit(&s, cancel).status, 202);
@@ -188,14 +400,154 @@ fn sharing_tasks_are_idempotent_across_retries_and_restarts() {
     fs::create_dir(&dir).unwrap();
     fs::write(
         dir.join("state.json"),
-        json!({"task_id":uncertain,"operation":"import","status":"running"}).to_string(),
+        json!({"task_id":uncertain,"operation":"import","status":"running","stage":"writing",
+            "result":{"backup":backup,"backup_path":relative,
+                "backup_warnings":[{"message":"合成缺图提示","missing_upload_count":1}]}})
+        .to_string(),
     )
     .unwrap();
     drop(s);
     let s = Library::open_lab(root).unwrap();
-    assert_eq!(check(&s, uncertain)["status"], "unknown");
+    let interrupted = check(&s, uncertain);
+    assert_eq!(interrupted["status"], "unknown");
+    assert_eq!(&interrupted["result"]["backup"], backup);
+    assert_eq!(interrupted["result"]["backup_path"], relative);
+    assert_eq!(
+        interrupted["result"]["backup_warnings"][0]["missing_upload_count"],
+        1
+    );
     assert_eq!(submit(&s, id).status, 200);
     assert_eq!(get(&s, "/api/stats")["total_count"], 4);
+
+    // A synthetic ordering overflow fails inside the write transaction,
+    // after the checkpoint has been verified and recorded on disk.
+    let (_other_lab, other_root, other) = setup();
+    post(&other, &form("只保留原题"));
+    drop(other);
+    let db = rusqlite::Connection::open(other_root.database()).unwrap();
+    db.execute(
+        "UPDATE questions SET display_order=?,content='![](/static/uploads/absent.gif)'",
+        [i64::MAX],
+    )
+    .unwrap();
+    drop(db);
+    let other = Library::open_lab(other_root.clone()).unwrap();
+    assert_eq!(submit(&other, id).status, 202);
+    let failed = check(&other, id);
+    assert_eq!(failed["status"], "failed", "{failed}");
+    assert_eq!(failed["error"]["backup"], failed["result"]["backup"]);
+    assert_eq!(
+        failed["error"]["backup_warnings"][0]["missing_upload_count"],
+        1
+    );
+    assert!(other_root
+        .root()
+        .join(failed["result"]["backup_path"].as_str().unwrap())
+        .is_file());
+    assert_eq!(get(&other, "/api/stats")["total_count"], 1);
+    drop(other);
+    let other = Library::open_lab(other_root).unwrap();
+    assert_eq!(submit(&other, id).status, 200);
+    assert_eq!(check(&other, id), failed);
+    assert_eq!(get(&other, "/api/stats")["total_count"], 1);
+}
+
+#[test]
+fn precheck_write_and_stored_evidence_agree_after_promoting_images() {
+    for mode in ["embedded", "repeated", "structured", "shared"] {
+        let (_lab, root, s) = setup();
+        let assets = mathbank_assets::Assets::from(&root);
+        let dir = assets.uploads.join("tmp");
+        fs::create_dir_all(&dir).unwrap();
+        for (i, name) in ["prompt", "answer", "review", "reference"]
+            .iter()
+            .enumerate()
+        {
+            let pic =
+                image::RgbaImage::from_pixel(16, 16, image::Rgba([(i * 50) as u8, 120, 55, 255]));
+            pic.save(dir.join(format!("{name}.png"))).unwrap();
+        }
+        let prompt = "/static/uploads/tmp/prompt.png";
+        let answer = "/static/uploads/tmp/answer.png";
+        let review = "/static/uploads/tmp/review.png";
+        let reference = "/static/uploads/tmp/reference.png";
+        let mut item = form(&format!("求面积 ![题图]({prompt})"));
+        item["answer_markdown"] = format!("解答 ![]({answer})").into();
+        item["review"] = format!("评析 ![]({review})").into();
+        if mode == "repeated" {
+            item["image_paths"] = json!([prompt, prompt.trim_start_matches('/'), answer, answer]);
+        }
+        if matches!(mode, "shared" | "structured") {
+            let code = r"\begin{tikzpicture}\draw (0,0)--(1,1);\end{tikzpicture}";
+            item["content_tikz_assets"] = json!([{"id":"p","tikz_code":code,"image_path":prompt,"reference_image_path":reference}]);
+            item["answer_tikz_assets"] = json!([{"id":"a","tikz_code":code,"image_path":answer}]);
+            if mode == "shared" {
+                item["answer_markdown"] =
+                    format!("同图 ![]({})", prompt.trim_start_matches('/')).into();
+            }
+        }
+        let check = |q: &Value| {
+            s.request(
+                "POST",
+                "/api/questions/check-duplicates",
+                &json!({"items":[q]}),
+                None,
+            )
+            .unwrap()["items"][0]
+                .clone()
+        };
+        let hash = check(&item)["snapshot_hash"].clone();
+        item["duplicate_snapshot_hash"] = hash.clone();
+        let result = s.request("POST", "/api/questions", &item, None).unwrap();
+        let saved = &result["question"];
+        let map = &result["asset_path_map"];
+        assert_eq!(
+            saved["image_paths"],
+            json!([map[prompt], map[answer]]),
+            "{mode}"
+        );
+        assert!(!saved["answer_markdown"].as_str().unwrap().contains("/tmp/"));
+        let needle = check(saved);
+        assert_eq!(needle["snapshot_hash"], hash, "{mode}");
+        assert_eq!(needle["candidates"][0]["snapshot_hash"], hash, "{mode}");
+        let db = ReadOnlyDatabase::open(root.database()).unwrap();
+        let (stored,visible):(String,String)=db.connection().query_row(
+            "SELECT content_revision_hash,visible_image_hashes FROM question_fingerprints WHERE question_id=1",
+            [],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert_eq!(hash, stored);
+        let signature = mathbank_assets::reader::signature(&assets, prompt, 4096)
+            .unwrap()
+            .1;
+        assert_eq!(
+            serde_json::from_str::<Value>(&visible).unwrap(),
+            json!([signature])
+        );
+        // Keep the text and location identical. Only the decoded answer
+        // pixels change, which must invalidate the preflight snapshot.
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([255u8, 0, 120, 255]))
+            .save(dir.join("answer.png"))
+            .unwrap();
+        let changed = check(&item);
+        assert_ne!(changed["snapshot_hash"], hash, "{mode}");
+        assert!(changed["candidates"][0]["reasons"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("ANSWER_DIFF")));
+        let error = s
+            .request("PUT", "/api/questions/1", &item, None)
+            .unwrap_err();
+        assert_eq!(error.1["code"], "duplicate_snapshot_stale");
+        item["duplicate_snapshot_hash"] = changed["snapshot_hash"].clone();
+        let conflict = s
+            .request("POST", "/api/questions", &item, None)
+            .unwrap_err();
+        assert_eq!(conflict.1["code"], "duplicate_review_required");
+        assert_eq!(conflict.1["candidates"], changed["candidates"]);
+        assert_eq!(
+            get(&s, "/api/questions/1")["answer_markdown"],
+            saved["answer_markdown"]
+        );
+    }
 }
 
 #[test]
@@ -437,6 +789,55 @@ fn references_and_delete_revision() {
 }
 
 #[test]
+fn duplicate_limits_reject_ambiguous_ids_and_count_only_ready_fingerprints() {
+    let (_lab, root, s) = setup();
+    let question = form("查重边界样题");
+    post(&s, &question);
+    post(&s, &question);
+    let check = |limit: Value, exclude: Value| {
+        s.request("POST", "/api/questions/check-duplicates", &json!({
+            "items":[{"content":question["content"],"question_type":question["question_type"],"exclude_id":exclude}],
+            "max_candidates":limit,
+        }), None)
+    };
+    for v in [
+        json!("不是数字"),
+        json!([4]),
+        json!(true),
+        json!(false),
+        json!(1.9),
+        json!("+1"),
+        json!("00000000000000000001"),
+    ] {
+        assert_eq!(check(v.clone(), Value::Null).unwrap_err().0, 400);
+        assert_eq!(check(json!(1), v).unwrap_err().0, 400);
+    }
+    assert_eq!(check(json!(1), json!(1u64 << 63)).unwrap_err().0, 400);
+    assert_eq!(
+        check(json!(0), Value::Null).unwrap()["items"][0]["candidates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let item = check(json!(""), json!(" 1 ")).unwrap();
+    assert_eq!(item["items"][0]["candidates"][0]["id"], 2);
+    assert_eq!(item["items"][0]["candidates"][0]["seq_num"], 2);
+    assert_eq!(item["index"]["ready"], true);
+    rusqlite::Connection::open(root.database())
+        .unwrap()
+        .execute(
+            "UPDATE question_fingerprints SET status='pending' WHERE question_id=2",
+            [],
+        )
+        .unwrap();
+    let item = check(json!("5"), json!(1)).unwrap();
+    assert_eq!(item["index"]["ready"], false);
+    assert_eq!(item["index"]["indexed"], 1);
+    assert_eq!(item["items"][0]["candidates"], json!([]));
+}
+
+#[test]
 fn contention_and_fresh_duplicate_review() {
     let (_lab, root, s) = setup();
     assert!(Library::open_lab(root.clone()).is_err());
@@ -463,6 +864,11 @@ fn contention_and_fresh_duplicate_review() {
         assert_eq!(problem.0, 409);
         assert_eq!(problem.1["code"], "duplicate_review_required");
         assert_eq!(problem.1["candidates"][0]["id"], 1);
+        assert_eq!(problem.1["candidates"][0]["requires_human_review"], true);
+        assert_eq!(
+            problem.1["candidates"][0]["snapshot_hash"],
+            v["duplicate_snapshot_hash"]
+        );
     }
     v["duplicate_override"] = "independent".into();
     assert_eq!(post(&s, &v)["id"], 2);
@@ -487,10 +893,15 @@ fn v4_saved_paper_keeps_edits_separate_from_bank_and_other_papers() {
     let (_lab, _root, s) = setup();
     post(&s, &form("BANK ORIGINAL"));
     let edited = json!({"title":"Edited","answer_mode":"answers_only","questions":[
-        {"id":1,"content_override":"PAPER EDIT","solution_space_lines":4}]});
+        {"id":1,"content_override":"PAPER EDIT","solution_space_lines":4,"page_break_after":true}]});
     s.request("POST", "/api/paper/save", &edited, None).unwrap();
     let row = get(&s, "/api/papers/1")["data"].clone();
     assert_eq!(row["answer_mode"], "answers_only");
+    assert_eq!(row["questions"][0]["page_break_after"], true);
+    let invalid = json!({"questions":[{"id":1,"page_break_after":"false"}]});
+    assert!(s
+        .request("POST", "/api/paper/save", &invalid, None)
+        .is_err());
     assert_eq!(row["questions"][0]["solution_space_lines"], 4);
     assert_eq!(row["questions"][0]["content_override"], "PAPER EDIT");
     assert_eq!(row["questions"][0]["question"]["content"], "BANK ORIGINAL");

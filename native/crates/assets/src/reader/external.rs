@@ -79,18 +79,31 @@ fn lookup(
     retained: bool,
 ) -> Result<Option<(File, String)>, ()> {
     let config = assets.tiered.join("config.json");
-    if path.parent() != Some(&assets.uploads) || !config.try_exists().map_err(|_| ())? {
+    if path.parent() != Some(&assets.uploads) {
         return Ok(None);
     }
     let index = assets.tiered.join("catalog.sqlite");
     for parent in [assets.tiered.parent().ok_or(())?, assets.tiered.as_path()] {
-        if linked(&parent.symlink_metadata().map_err(|_| ())?) {
-            return Err(());
+        match parent.symlink_metadata() {
+            Ok(m) if m.is_dir() && !linked(&m) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            _ => return Err(()),
         }
     }
-    let config: Value =
-        serde_json::from_reader(open_file(config).map_err(|_| ())?).map_err(|_| ())?;
-    if config["enabled"] != true {
+    let bytes = match mathbank_core::files::read(&config, 65536) {
+        Ok(data) => data,
+        Err(e)
+            if e.kind() == io::ErrorKind::NotFound
+                && index
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) =>
+        {
+            return Ok(None)
+        }
+        Err(_) => return Err(()),
+    };
+    let config: Value = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    if !config["enabled"].as_bool().ok_or(())? {
         return Ok(None);
     }
     let uuid = config["volume_uuid"].as_str().ok_or(())?;
@@ -113,9 +126,23 @@ fn lookup(
     if linked(&meta) || !meta.is_file() {
         return Err(());
     }
-    let db =
-        Connection::open_with_flags(index, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_| ())?;
-    db.execute_batch("PRAGMA query_only=ON; BEGIN")
+    for suffix in ["-wal", "-shm", "-journal"] {
+        match assets
+            .tiered
+            .join(format!("catalog.sqlite{suffix}"))
+            .symlink_metadata()
+        {
+            Ok(m) if m.is_file() && !linked(&m) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            _ => return Err(()),
+        }
+    }
+    let db = Connection::open_with_flags(
+        index,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .map_err(|_| ())?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN")
         .map_err(|_| ())?;
     if db
         .query_row("SELECT value FROM meta WHERE key='schema'", [], |r| {
@@ -145,7 +172,7 @@ fn lookup(
         return Ok(None);
     };
     if identify(&assets.uploads).as_ref() != Some(&parent) {
-        return Ok(None);
+        return if retained { Err(()) } else { Ok(None) };
     }
     if sha.len() != 64
         || !sha
@@ -224,6 +251,14 @@ fn verified_external_object_is_never_hydrated_or_taken_from_retention() {
         )
     };
     assert!(read("replaced", true).unwrap().is_none());
+    assert!(lookup(
+        &assets,
+        &path,
+        |_| Some("replaced".into()),
+        |_| Some(volume.clone()),
+        true
+    )
+    .is_err());
     assert!(read("original", false).is_err());
     let mut content = String::new();
     read("original", true)
@@ -252,4 +287,6 @@ fn verified_external_object_is_never_hydrated_or_taken_from_retention() {
     fs::write(&file, b"changed").unwrap();
     assert!(crate::tiered::copy(&mut f, &path, &expected, 7).is_err());
     assert!(!path.exists());
+    fs::remove_file(assets.tiered.join("config.json")).unwrap();
+    assert!(for_library(&assets, &path).is_err());
 }

@@ -299,7 +299,11 @@ pub(in crate::library) fn find(c: &Connection, active: &str, input: &Value) -> R
     let plan = parse(&scope)?;
     let query = query(&scope, active, &plan)?;
     let seed = material(c, qid)?.ok_or_else(missing)?;
-    let seed_row = web::get(c, qid, active)?.ok_or_else(missing)?;
+    // Seal the same projection used for candidate rows and adoption. The
+    // editor's private revision is not part of a reviewed paper selection.
+    let seed_row = web::paper_rows(c, &[qid], active)?
+        .pop()
+        .ok_or_else(missing)?;
     let seed_features = hydrate(c, &[qid], &[])?.pop().ok_or_else(missing)?;
     let seed_clues = clues(&seed.answer, &seed.review);
     let (mut filter, mut binds) =

@@ -2,7 +2,7 @@
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read, Write},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 pub fn linked(meta: &Metadata) -> bool {
@@ -106,19 +106,61 @@ pub fn sync_directory(path: &Path) -> io::Result<()> {
     let _ = path;
     Ok(())
 }
-pub fn atomic(path: &Path, data: &[u8], replace: bool) -> io::Result<()> {
-    let dir = path.parent().ok_or_else(invalid)?;
+/// Use this directory for both staging and publication. tempfile calls
+/// MoveFileExW directly, so Windows needs a verbatim path for long names.
+/// Callers still validate all components below the trusted root with descend.
+pub fn publication_dir(dir: &Path) -> io::Result<PathBuf> {
     directory(dir)?;
-    if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file() || linked(&m)) {
+    #[cfg(windows)]
+    return fs::canonicalize(dir);
+    #[cfg(not(windows))]
+    Ok(dir.to_owned())
+}
+/// Resolve only the already checked directory, never the final file.
+pub fn publication_path(path: &Path) -> io::Result<PathBuf> {
+    let dir = path.parent().ok_or_else(invalid)?;
+    let name = path.file_name().ok_or_else(invalid)?;
+    Ok(publication_dir(dir)?.join(name))
+}
+/// Keep both paths on the same volume for an atomic rename.
+pub fn stage_for(path: &Path) -> io::Result<(tempfile::NamedTempFile, PathBuf)> {
+    let path = publication_path(path)?;
+    let file = tempfile::NamedTempFile::new_in(path.parent().ok_or_else(invalid)?)?;
+    Ok((file, path))
+}
+pub fn atomic(path: &Path, data: &[u8], replace: bool) -> io::Result<()> {
+    let path = publication_path(path)?;
+    let dir = path.parent().ok_or_else(invalid)?;
+    if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file() || linked(&m)) {
         return Err(invalid());
     }
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(data)?;
     file.as_file().sync_all()?;
     if replace {
-        file.persist(path)?;
+        file.persist(&path)?;
     } else {
-        file.persist_noclobber(path)?;
+        file.persist_noclobber(&path)?;
     }
     sync_directory(dir)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn long_publication_preserves_no_clobber_and_atomic_replacement() {
+    use std::os::windows::ffi::OsStrExt;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("a".repeat(120)).join("b".repeat(120));
+    descend(root.path(), &dir, true).unwrap();
+    let dst = dir.join(format!("{}.png", "c".repeat(64)));
+    assert!(dst.as_os_str().encode_wide().count() > 260);
+    atomic(&dst, b"first", false).unwrap();
+    assert_eq!(
+        atomic(&dst, b"second", false).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(read(&dst, 8).unwrap(), b"first");
+    atomic(&dst, b"second", true).unwrap();
+    assert_eq!(read(&dst, 8).unwrap(), b"second");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
 }

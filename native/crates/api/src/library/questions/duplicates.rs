@@ -12,32 +12,33 @@ fn fields(q: &Value, k: &str) -> Result<Vec<Value>> {
     decode(&q[k])?.as_array().cloned().ok_or_else(invalid)
 }
 
-fn pictures(q: &Value) -> Result<(Vec<String>, Vec<String>)> {
+pub(super) fn pictures(q: &Value) -> Result<(Vec<String>, Vec<String>)> {
     let roles = details::image_roles(q);
     let mut visible = Vec::new();
     let mut answers = Vec::new();
+    let mut seen = HashSet::new();
     for path in fields(q, "image_paths")? {
         let url = path.as_str().unwrap_or_default().trim();
         if url.is_empty() {
             continue;
         }
         let key = format!("/{}", url.trim_start_matches('/'));
+        if !seen.insert(key.clone()) {
+            continue;
+        }
         let roles = roles.get(&key).map_or(&[][..], Vec::as_slice);
         if roles.iter().any(|r| r == "reference") || (roles.len() == 1 && roles[0] == "review") {
             continue;
         }
-        let answer = text(q, "answer_markdown").contains(url);
-        if !answer {
+        let answer = roles.iter().any(|r| r == "answer");
+        if !answer || roles.iter().any(|r| r == "content") {
             visible.push(url.to_owned())
         }
-        if answer || roles.iter().any(|r| r == "answer") {
+        if answer {
             answers.push(url.to_owned())
         }
     }
     Ok((visible, answers))
-}
-pub(super) fn visible(q: &Value) -> Result<Vec<String>> {
-    Ok(pictures(q)?.0)
 }
 
 pub(in crate::library) fn prepare(
@@ -45,17 +46,12 @@ pub(in crate::library) fn prepare(
     q: &Value,
     incoming: bool,
 ) -> Result<(Fingerprint, Vec<String>)> {
-    let mut input = Input {
-        content: text(q, "content").to_owned(),
-        question_type: text(q, "question_type").to_owned(),
-        answer_markdown: text(q, "answer_markdown").to_owned(),
-        ..Default::default()
-    };
-    if incoming {
-        input.content = fillin::normalize(&input.content);
-        if input.content.trim().is_empty()
-            || input.content.chars().count() > 200_000
-            || input.answer_markdown.chars().count() > 500_000
+    let mut incoming_item;
+    let q = if incoming {
+        let content = fillin::normalize(text(q, "content"));
+        if content.trim().is_empty()
+            || content.chars().count() > 200_000
+            || text(q, "answer_markdown").chars().count() > 500_000
         {
             return Err(bad("题干为空或单题内容过长"));
         }
@@ -64,16 +60,54 @@ pub(in crate::library) fn prepare(
                 return Err(bad("单题插图超过 50 项"));
             }
         }
-    }
-    let (visible, answers) = pictures(q)?;
-    let assets = Assets::from(&library.project);
-    let signature = |path: &String| {
-        reader::signature(&assets, path, library.policy.image_pixels.into())
-            .map(|a| a.1)
-            .unwrap_or_default()
+        incoming_item = q.clone();
+        incoming_item["content"] = content.into();
+        let mut paths = fields(q, "image_paths")?;
+        for key in ["content_tikz_assets", "answer_tikz_assets"] {
+            for asset in fields(q, key)? {
+                if let Some(path) = asset["image_path"].as_str() {
+                    paths.push(path.into());
+                }
+            }
+        }
+        images::collect_embedded(q, &mut paths);
+        incoming_item["image_paths"] = paths.into();
+        &incoming_item
+    } else {
+        q
     };
-    input.visible_image_signatures = visible.iter().map(signature).collect();
-    input.answer_asset_signatures = answers.iter().map(signature).collect();
+    let assets = Assets::from(&library.project);
+    let (input, visible) = with_signatures(q, |path| {
+        Ok(
+            reader::signature(&assets, path, library.policy.image_pixels.into())
+                .map(|a| a.1)
+                .unwrap_or_default(),
+        )
+    })?;
+    Ok((fingerprint(&input), visible))
+}
+
+/// Preview, save, import and stored-candidate review must use the same roles,
+/// order and TikZ evidence. The write path supplies already validated pixels.
+pub(super) fn with_signatures(
+    q: &Value,
+    mut signature: impl FnMut(&str) -> Result<String>,
+) -> Result<(Input, Vec<String>)> {
+    let (visible, answers) = pictures(q)?;
+    let mut input = Input {
+        content: text(q, "content").to_owned(),
+        question_type: text(q, "question_type").to_owned(),
+        answer_markdown: text(q, "answer_markdown").to_owned(),
+        visible_image_signatures: visible
+            .iter()
+            .map(|url| signature(url))
+            .collect::<Result<_>>()?,
+        answer_asset_signatures: answers
+            .iter()
+            .map(|url| signature(url))
+            .collect::<Result<_>>()?,
+        ..Default::default()
+    };
     for (field, out) in [
         ("content_tikz_assets", &mut input.tikz_signatures),
         ("answer_tikz_assets", &mut input.answer_asset_signatures),
@@ -89,7 +123,7 @@ pub(in crate::library) fn prepare(
             .tikz_signatures
             .extend(images::tikz(text(q, "tikz_code")))
     }
-    Ok((fingerprint(&input), visible))
+    Ok((input, visible))
 }
 
 fn recall(
@@ -103,7 +137,7 @@ fn recall(
     let mut ids = vec![];
     if previous.is_none() {
         let mut stmt=c.prepare_cached("SELECT question_id FROM question_fingerprints WHERE fingerprint_version=?1 AND exact_hash=?2
-            AND (?3 IS NULL OR question_id<>?3) LIMIT ?4")?;
+            AND status='ready' AND (?3 IS NULL OR question_id<>?3) ORDER BY question_id LIMIT ?4")?;
         ids = stmt
             .query_map(
                 params![
@@ -138,7 +172,7 @@ fn recall(
             ("", rusqlite::types::Value::Integer(f.bands[band].into()))
         };
         let mut stmt=c.prepare_cached(&format!("SELECT question_id FROM question_fingerprints WHERE fingerprint_version=?1
-          AND {prefix}band{band}=?2 AND token_count BETWEEN ?3 AND ?4 AND (?5 IS NULL OR question_id<>?5)
+          AND {prefix}band{band}=?2 AND status='ready' AND token_count BETWEEN ?3 AND ?4 AND (?5 IS NULL OR question_id<>?5)
           AND question_id NOT IN (SELECT value FROM json_each(?6)) LIMIT ?7"))?;
         for (pos, id) in stmt
             .query_map(
@@ -194,6 +228,47 @@ impl Candidate {
     }
 }
 
+/// Confirmation must use the same current image evidence and comparison
+/// as the batch review. The fingerprint index only recalls candidate IDs.
+pub(super) fn save_evidence(
+    c: &Connection,
+    service: &Library,
+    fp: &mathbank_search::Fingerprint,
+    ids: &[i64],
+) -> Result<Vec<Value>> {
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let rows = details::read_rows(c, ids)?;
+    if rows.len() != ids.len() {
+        return Err(missing());
+    }
+    let seq = details::sequences_for(c, ids, false)?;
+    rows.iter()
+        .map(|row| {
+            let candidate = Candidate::new(service, row)?;
+            let comparison = compare(fp, &candidate.fp);
+            let mut preview = candidate.preview;
+            preview["seq_num"] = json!(seq.get(&row["id"].as_i64().ok_or_else(invalid)?));
+            preview
+                .as_object_mut()
+                .unwrap()
+                .extend(evidence(&comparison).as_object().unwrap().clone());
+            Ok(preview)
+        })
+        .collect()
+}
+
+fn duplicate_integer(value: &Value) -> Result<i64> {
+    if let Some(digits) = value.as_str() {
+        let digits = digits.trim();
+        if !(1..=19).contains(&digits.len()) || !digits.bytes().all(|c| c.is_ascii_digit()) {
+            return Err(bad("查重参数必须是整数"));
+        }
+    }
+    integer(value)
+}
+
 pub(in crate::library) fn check(
     c: &Connection,
     service: &Library,
@@ -205,8 +280,8 @@ pub(in crate::library) fn check(
     }
     let limit = payload
         .get("max_candidates")
-        .filter(|v| !v.is_null() && **v != 0)
-        .map(integer)
+        .filter(|v| !v.is_null() && **v != "")
+        .map(duplicate_integer)
         .transpose()?
         .unwrap_or(5)
         .clamp(1, 10) as usize;
@@ -232,7 +307,7 @@ pub(in crate::library) fn check(
         let exclude = q
             .get("exclude_id")
             .filter(|s| !s.is_null() && **s != "")
-            .map(integer)
+            .map(duplicate_integer)
             .transpose()?;
         if exclude.is_some_and(|n| n <= 0) {
             return Err(bad("exclude_id 必须是正整数"));
@@ -261,7 +336,7 @@ pub(in crate::library) fn check(
     let mut partial = false;
     let mut cache = HashMap::<i64, Candidate>::new();
     let mut result = vec![];
-    let mut sequence = None;
+    let mut shown = HashSet::new();
     for (i, f) in fingerprints.iter().enumerate() {
         let budget = (limit * 8).max(20);
         let primary = recall(c, f, exclusions[i], budget / 2, None, &mut partial)?;
@@ -314,10 +389,7 @@ pub(in crate::library) fn check(
         let mut candidates = vec![];
         for (id, pair) in ranked.into_iter().take(limit) {
             let mut candidate = cache[&id].preview.clone();
-            if sequence.is_none() {
-                sequence = Some(details::sequence_map(c)?)
-            }
-            candidate["seq_num"] = json!(sequence.as_ref().and_then(|s| s.get(&id)));
+            shown.insert(id);
             candidate
                 .as_object_mut()
                 .unwrap()
@@ -334,7 +406,14 @@ pub(in crate::library) fn check(
           "candidates":candidates,"batch_matches":local[i],"needs_visual_review":review[i]}),
         );
     }
-    let (total,indexed)=c.query_row("SELECT (SELECT count(*) FROM questions),count(*) FROM question_fingerprints WHERE fingerprint_version=?",
+    let sequence = details::sequences_for(c, &shown.into_iter().collect::<Vec<_>>(), false)?;
+    for item in &mut result {
+        for candidate in item["candidates"].as_array_mut().ok_or_else(invalid)? {
+            let id = candidate["id"].as_i64().ok_or_else(invalid)?;
+            candidate["seq_num"] = json!(sequence.get(&id));
+        }
+    }
+    let (total,indexed)=c.query_row("SELECT (SELECT count(*) FROM questions),count(*) FROM question_fingerprints WHERE fingerprint_version=? AND status='ready'",
         [FINGERPRINT_VERSION],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;
     let coverage = if total == 0 {
         1.0
@@ -353,4 +432,25 @@ pub(in crate::library) fn check(
       "candidate_pair_count":batch.candidate_pair_count,"compared_pair_count":batch.compared_pair_count,
       "truncated_bucket_count":batch.truncated_bucket_count,"dropped_candidate_pair_count":batch.dropped_candidate_pair_count}}),
     )
+}
+
+#[test]
+fn shared_prompt_and_solution_use_both_signatures_but_review_is_private() {
+    let q = json!({
+        "content":"![图](/static/uploads/a.png)",
+        "answer_markdown":"![解](/static/uploads/a.png) ![图](/static/uploads/b.png)",
+        "review":"![注](/static/uploads/c.png)",
+        "image_paths":["/static/uploads/a.png","/static/uploads/b.png","/static/uploads/c.png","/static/uploads/d.png","/static/uploads/e.png"],
+        "answer_tikz_assets":[{"image_path":"/static/uploads/e.png"}]
+    });
+    let (prompt, answer) = pictures(&q).unwrap();
+    assert_eq!(prompt, ["/static/uploads/a.png", "/static/uploads/d.png"]);
+    assert_eq!(
+        answer,
+        [
+            "/static/uploads/a.png",
+            "/static/uploads/b.png",
+            "/static/uploads/e.png"
+        ]
+    );
 }

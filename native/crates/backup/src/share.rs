@@ -254,7 +254,7 @@ pub fn export(project: &Project, dest: &Path, version: &str, ids: &[i64]) -> Res
         dest.is_absolute() && !dest.try_exists()? && dest.extension().is_some_and(|e| e == "zip"),
     )?;
     let db = ReadOnlyDatabase::open(project.database()).map_err(|_| Failure::Invalid)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    let (mut tmp, dest) = files::stage_for(dest)?;
     let result = generate(
         project,
         parent,

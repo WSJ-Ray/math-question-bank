@@ -439,6 +439,7 @@ pub fn run(project: Project, port: Option<u16>) -> Result<(), Error> {
         .build()?
         .block_on(async move {
             let listener = tokio::net::TcpListener::bind(SocketAddr::new(ip, port)).await?;
+            let _backups = runtime.start_automatic_backups()?;
             let (authority, loopback_name) = authority(listener.local_addr()?, &addr.host);
             let (stop, mut update) = watch::channel(false);
             println!("http://{authority}/");

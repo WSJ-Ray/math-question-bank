@@ -15,12 +15,12 @@ use std::{
 };
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
-const DATABASE: &str = "database/math_question_bank.db";
+pub(crate) const DATABASE: &str = "database/math_question_bank.db";
 const METADATA: &str = "metadata/custom_metadata.json";
 const MANIFEST: &str = "manifest.json";
 const MAX_BYTES: u64 = 10 << 30;
 const MAX_MANIFEST: u64 = 8 << 20;
-const MAX_FILES: usize = 100_000;
+pub(crate) const MAX_FILES: usize = 100_000;
 const TABLES: &[(&str, i64)] = &[
     ("questions", 0),
     ("question_curriculums", 0),
@@ -199,9 +199,15 @@ fn insert(
     reader: impl Read,
     remaining: &mut u64,
 ) -> Result<()> {
+    // Keep SQLite pages addressable inside new archives. Older compressed
+    // archives are still accepted and checkpointed byte-for-byte.
+    let mut options = SimpleFileOptions::default();
+    if name == DATABASE {
+        options = options.compression_method(zip::CompressionMethod::Stored);
+    }
     archive.start_file(
         name,
-        SimpleFileOptions::default()
+        options
             .unix_permissions(0o600)
             .large_file(*remaining > u32::MAX.into()),
     )?;
@@ -218,7 +224,7 @@ pub fn create(project: &Project, destination: &Path, allow_missing: bool) -> Res
     if assets.uploads.try_exists()? {
         ensure(!fs::canonicalize(parent)?.starts_with(fs::canonicalize(&assets.uploads)?))?;
     }
-    files::open(&project.database())?;
+    crate::repository::file_id(&project.database())?;
     ensure(!destination.try_exists()? && destination.extension().is_some_and(|s| s == "zip"))?;
     let db = mathbank_storage::readonly::ReadOnlyDatabase::open(project.database())
         .map_err(|_| Failure::Invalid)?;
@@ -234,7 +240,7 @@ pub fn create(project: &Project, destination: &Path, allow_missing: bool) -> Res
         "created_at":chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros,true),
         "database":info,"upload_file_count":0,"metadata_included":false,"content_sources_included":true,
         "secrets_included":false,"files":{}});
-    let mut staging = tempfile::NamedTempFile::new_in(parent)?;
+    let (mut staging, destination) = files::stage_for(destination)?;
     let mut archive = ZipWriter::new(staging.as_file_mut());
     let mut remaining = MAX_BYTES;
     insert(

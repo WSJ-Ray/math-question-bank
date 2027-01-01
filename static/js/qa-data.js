@@ -220,7 +220,7 @@ window.MathBankQaData = {
             id: 'local-backup', category: '数据与备份',
             question: '题库数据存在哪里？升级前应该备份什么？',
             answer: ['群主说明题目保存在本地 SQLite 数据库中。历史手动备份清单还包括上传插图、自定义配置和私密的 .env；覆盖升级前备份完整文件夹更稳妥。', '手动复制数据库前先正常停止服务，避免只复制运行中的主数据库文件而遗漏尚未写回的数据。含 .env 的私密备份只能自己保管，不可公开分享。'],
-            currentNote: '原生 CLI 的 mathbank backup <题库绝对路径> <新备份绝对路径> 可生成带校验的备份，包含数据库、引用的插图和自定义元数据，不含 .env、API Key、本地控制令牌或未入库草稿。data_backup/questions_backup.json 只是同步导出，不等同于完整备份。旧库迁移须另做副本验证。',
+            currentNote: '桌面版和本地 serve 运行约一分钟后检查自动备份。在「系统设置 → 题库分享 → 导入分享包」可刷新状态。当天多次导入共用恢复点。要保留批次间的改动，请用 mathbank backup <题库绝对路径> <新 ZIP 绝对路径> 另做完整备份，包含数据库、引用的配图和自定义元数据。配置、密钥和未入库草稿需另行保管。data_backup/questions_backup.json 仅为同步导出。旧库迁移须另做副本验证。',
             keywords: ['备份', '数据库', 'sqlite', 'db', 'data_backup', 'uploads', 'env'],
             sources: [{date: '2026-09-24', answerSeqs: [1749]}, {date: '2026-09-28', answerSeqs: [2071]}]
         },

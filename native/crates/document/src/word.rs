@@ -236,12 +236,51 @@ fn rels(pack: &mut Package<'_>) -> Result<BTreeMap<String, Rel>, String> {
     Ok(m)
 }
 type AssetConversion = (OriginalAsset, Option<Result<String, &'static str>>);
+// Use the resolved tree (including namespaces, properties and child counts).
+// Source offsets belong to the individual occurrence and are never cached.
+fn formula_key(n: &Node) -> [u8; 32] {
+    use std::hash::{Hash, Hasher};
+    struct Key(Sha256);
+    impl Hasher for Key {
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.update(bytes);
+        }
+        fn finish(&self) -> u64 {
+            unreachable!()
+        }
+    }
+    fn visit(n: &Node, k: &mut Key) {
+        (n.ns, &n.tag, &n.text, &n.attrs, n.children.len()).hash(k);
+        for child in &n.children {
+            visit(child, k);
+        }
+    }
+    let mut k = Key(Sha256::new());
+    visit(n, &mut k);
+    k.0.finalize().into()
+}
+
 struct State {
+    formulas: BTreeMap<[u8; 32], String>,
     assets: BTreeMap<String, AssetConversion>,
     rels: BTreeMap<String, Rel>,
     reviews: Vec<Review>,
 }
 impl State {
+    fn formula(&mut self, n: &Node) -> Result<String, &'static str> {
+        if n.range[1].saturating_sub(n.range[0]) > 16384 {
+            return omml::render(n);
+        }
+        let key = formula_key(n);
+        if let Some(tex) = self.formulas.get(&key) {
+            return Ok(tex.clone());
+        }
+        let tex = omml::render(n)?;
+        if self.formulas.len() < 1024 && tex.len() <= 8192 {
+            self.formulas.insert(key, tex.clone());
+        }
+        Ok(tex)
+    }
     fn review(&mut self, n: &Node, c: &'static str, d: impl Into<String>) -> usize {
         let i = self.reviews.len();
         self.reviews.push(Review {
@@ -509,7 +548,7 @@ impl State {
                 }
             }
             (Ns::W, "object") => self.object(n, out),
-            (Ns::M, "oMath" | "oMathPara") => match omml::render(n) {
+            (Ns::M, "oMath" | "oMathPara") => match self.formula(n) {
                 Ok(v) => out.push(Span::Equation {
                     xml_range: n.range,
                     source: "omml",
@@ -870,7 +909,9 @@ pub fn extract_docx(bytes: &[u8]) -> Result<WordExtraction, String> {
         .filter(|r| matches!(r.kind.as_str(), "image" | "oleObject"))
         .filter_map(|r| r.part.clone())
         .collect::<BTreeSet<_>>();
+    let mut ole = BTreeMap::new();
     let mut s = State {
+        formulas: BTreeMap::new(),
         assets: BTreeMap::new(),
         rels,
         reviews: Vec::new(),
@@ -886,12 +927,17 @@ pub fn extract_docx(bytes: &[u8]) -> Result<WordExtraction, String> {
         }
         let b = p.read(&path, 16 * MIB - total)?;
         total += b.len();
+        let digest = format!("{:x}", Sha256::digest(&b));
         let decoded = if s
             .rels
             .values()
             .any(|r| r.kind == "oleObject" && r.part.as_deref() == Some(&path))
         {
-            Some(mtef::equation(&b))
+            Some(
+                ole.entry(digest.clone())
+                    .or_insert_with(|| mtef::equation(&b))
+                    .clone(),
+            )
         } else {
             None
         };
@@ -900,7 +946,7 @@ pub fn extract_docx(bytes: &[u8]) -> Result<WordExtraction, String> {
             (
                 OriginalAsset {
                     part: path,
-                    sha256: format!("{:x}", Sha256::digest(&b)),
+                    sha256: digest,
                     bytes: b.len(),
                     data_base64: STANDARD.encode(b),
                 },

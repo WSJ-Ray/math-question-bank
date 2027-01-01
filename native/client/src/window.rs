@@ -13,6 +13,7 @@ mod pdf_preview;
 
 type Service = Arc<Bridge>;
 type ExportFolder = Mutex<Option<PathBuf>>;
+type Backups = Mutex<Option<mathbank_api::native_runtime::BackupWorker>>;
 
 // Explicit diagnostics for launch validation. No paths, secrets, or user data
 // are reported, and an ordinary desktop launch does not emit these messages.
@@ -316,8 +317,14 @@ fn open_exports(window: WebviewWindow, folder: State<'_, ExportFolder>) -> Resul
 }
 
 #[tauri::command]
-fn finish(window: WebviewWindow, state: State<'_, Service>) -> Result<(), String> {
+fn finish(
+    window: WebviewWindow,
+    state: State<'_, Service>,
+    backups: State<'_, Backups>,
+) -> Result<(), String> {
     check(&window)?;
+    // Wake and join the worker before the final window can end the process.
+    drop(backups.lock().map_err(|_| "无法确认备份状态")?.take());
     let saved = state.root().state().join("window.json");
     if let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) {
         let size = size.to_logical::<u32>(scale);
@@ -449,6 +456,7 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
     let result = tauri::Builder::default()
         .manage(service.clone())
         .manage(ExportFolder::default())
+        .manage(Backups::default())
         .invoke_handler(tauri::generate_handler![
             request,
             mcp_client_config,
@@ -540,6 +548,10 @@ pub fn run(bridge: Bridge, probe: Option<&'static str>) -> tauri::Result<()> {
                 );
             }
             let window = builder.build()?;
+            if probe.is_none() {
+                *app.state::<Backups>().lock().map_err(|_| std::io::Error::other("备份状态异常"))? =
+                    Some(app_service.runtime.start_automatic_backups()?);
+            }
             startup_stage("WebView window built");
             let handle = window.clone();
             window.on_window_event(move |event| {

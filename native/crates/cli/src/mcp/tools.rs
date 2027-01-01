@@ -358,7 +358,7 @@ pub(super) fn call(root: &Project, name: &str, a: &V) -> R<V> {
             candidate(&db, &q)
         }
         "sample_questions" | "get_statistics" => aggregate(&db, a, q, name == "sample_questions"),
-        "search_papers" | "get_paper" => papers::call(&db, a, name),
+        "search_papers" | "get_paper" => papers::call(&db, a, name, &meta["question_types"]),
         "plan_paper" => plan::plan(&db, a, &active),
         "get_import_catalog" => {
             let tree = meta["curriculum"]
